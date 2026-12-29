@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TaiTalk — Taiwan Mandarin Speaking Studio</title>
+  <meta name="description" content="Practice natural everyday Taiwan Mandarin using any uploaded PDF, image, or live webcam capture with an AI speaking partner and toggleable listening modes." />
+
+  <!-- Matching custom brand favicon set -->
+  <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/assets/favicon-32.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/assets/apple-touch-icon.png" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <meta name="theme-color" content="#0F6B6E" />
+
+  <!-- Clean editorial typography with crisp Traditional Chinese (Taiwan) glyphs -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="/css/styles.css?v=20261231" />
+</head>
+<body>
+  <!-- Sticky Top Navigation -->
+  <header class="site-header">
+    <div class="header-inner">
+      <button type="button" class="brand" id="brandHomeBtn" aria-label="TaiTalk home">
+        <img src="/assets/logo.png" alt="TaiTalk logo" class="brand-logo" width="38" height="38" />
+        <span class="brand-text">
+          <span class="brand-name">TaiTalk</span>
+          <span class="brand-tagline">Taiwan Mandarin Studio</span>
+        </span>
+      </button>
+
+      <nav class="header-actions" aria-label="Header controls">
+        <button type="button" class="btn btn-ghost hidden" id="newMaterialBtn">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New Material</span>
+        </button>
+
+        <button type="button" class="status-pill" id="aiStatusBtn" title="Configure AI engine & API key">
+          <span class="status-dot" id="aiStatusDot"></span>
+          <span id="aiStatusLabel">Checking…</span>
+        </button>
+
+        <button type="button" class="btn btn-ghost btn-icon-label" id="openHistoryBtn" aria-label="Open profile and upload history" title="Profile & Upload History">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          <span>History</span>
+        </button>
+
+        <button type="button" class="btn btn-outline btn-icon-label account-btn" id="accountBtn" aria-label="Sign in or manage account">
+          <span class="account-avatar hidden" id="headerAccountAvatar">U</span>
+          <svg class="icon" id="headerAccountIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span id="headerAccountLabel">Sign In</span>
+        </button>
+
+        <button type="button" class="btn btn-outline btn-icon-label" id="openSettingsBtn" aria-label="Open settings">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="main-container">
+    <!-- ==================== VIEW 1: HOME / INPUT PICKER ==================== -->
+    <section id="homeView" class="view hidden">
+      <div class="hero">
+        <span class="eyebrow">Speak like a local in Taipei</span>
+        <h1>Turn any menu, sign, or PDF into live Taiwan Mandarin practice.</h1>
+        <p class="hero-subtitle">
+          Upload a document or snap a photo with your webcam. Practice out loud with a natural AI partner, toggle Traditional Chinese, Pinyin, English, or pure listening mode anytime.
+        </p>
+      </div>
+
+      <!-- Input Method Card -->
+      <div class="card input-card">
+        <div class="segmented-tabs" role="tablist" aria-label="Choose input method">
+          <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="upload" id="tabUploadBtn">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Upload File</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="camera" id="tabCameraBtn">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>Live Webcam</span>
+          </button>
+        </div>
+
+        <!-- Upload Panel -->
+        <div id="uploadPanel" class="tab-panel active" role="tabpanel" aria-labelledby="tabUploadBtn">
+          <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Upload PDF, JPG, or PNG file">
+            <input type="file" id="fileInput" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" hidden />
+            <div class="dropzone-empty" id="dropzoneEmpty">
+              <div class="dropzone-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+              </div>
+              <p class="dropzone-title">Drop your file here, or <span class="link-accent">browse</span></p>
+              <p class="dropzone-hint" id="dropzoneHint">Supports PDF, JPG, and PNG · Max file size: 20 MB</p>
+            </div>
+
+            <div class="dropzone-preview hidden" id="dropzonePreview">
+              <img id="filePreviewImg" alt="Uploaded preview" class="preview-thumb hidden" />
+              <div id="pdfPreviewBadge" class="pdf-badge hidden">PDF</div>
+              <div class="preview-meta">
+                <p id="previewFileName" class="preview-name"></p>
+                <p id="previewFileSize" class="preview-size"></p>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="clearFileBtn">Remove</button>
+            </div>
+          </div>
+
+          <div class="input-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="analyzeUploadBtn" disabled>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4Z"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+              <span>Analyze &amp; Start Practicing</span>
+            </button>
+            <span class="file-size-badge" id="maxFileSizeBadge">Max file size: 20 MB</span>
+          </div>
+        </div>
+
+        <!-- Live Webcam Panel -->
+        <div id="cameraPanel" class="tab-panel" role="tabpanel" aria-labelledby="tabCameraBtn">
+          <div class="camera-stage">
+            <video id="webcamVideo" autoplay playsinline muted class="camera-media hidden"></video>
+            <canvas id="webcamCanvas" class="hidden"></canvas>
+            <img id="capturedPhoto" alt="Captured webcam photo" class="camera-media hidden" />
+
+            <div id="cameraPlaceholder" class="camera-placeholder">
+              <div class="dropzone-icon">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              </div>
+              <p class="dropzone-title">Snap a menu, street sign, or worksheet</p>
+              <p class="dropzone-hint" id="cameraStatusText">Your webcam stays private and local until you click Analyze.</p>
+              <button type="button" class="btn btn-primary" id="startCameraBtn">Enable Camera</button>
+            </div>
+          </div>
+
+          <div class="camera-controls hidden" id="cameraLiveControls">
+            <button type="button" class="btn btn-outline" id="switchCameraBtn">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+              <span>Flip</span>
+            </button>
+            <button type="button" class="shutter-btn" id="capturePhotoBtn" aria-label="Capture photo">
+              <span class="shutter-inner"></span>
+            </button>
+            <button type="button" class="btn btn-ghost" id="stopCameraBtn">Stop</button>
+          </div>
+
+          <div class="camera-controls hidden" id="cameraReviewControls">
+            <button type="button" class="btn btn-outline" id="retakePhotoBtn">Retake Photo</button>
+            <button type="button" class="btn btn-primary btn-lg" id="analyzePhotoBtn">
+              <span>Analyze Photo &amp; Practice</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Visible PDF & File Upload Usage Indicator (Feature 2) -->
+        <div class="usage-panel" id="uploadUsagePanel" aria-live="polite">
+          <div class="usage-top-row">
+            <div class="usage-stats">
+              <span class="usage-title" id="usageCountText">Uploads today: 0 / 20</span>
+              <span class="badge badge-jade" id="usageRemainingBadge">20 remaining</span>
+            </div>
+            <div class="usage-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="resetUsageBtn" title="Manually reset today's upload counter">Reset Counter</button>
+            </div>
+          </div>
+
+          <div class="usage-bar-track" role="progressbar" id="usageProgressBar" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0" aria-label="Daily upload usage">
+            <div class="usage-bar-fill" id="usageProgressFill" style="width: 0%;"></div>
+          </div>
+
+          <p class="usage-meta" id="usageMetaText">
+            No hard local storage cap — tracks your configured daily quota / Gemini API rate limit · Resets daily at 00:00 Pacific Time (PT).
+          </p>
+
+          <div class="usage-warning hidden" id="usageWarningBanner" role="alert">
+            <span id="usageWarningText"></span>
+            <button type="button" class="notice-action" id="usageAdjustLimitBtn">Adjust Limit</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Sample Scenarios -->
+      <section class="samples-section" aria-labelledby="samplesHeading">
+        <div class="section-header-row">
+          <div>
+            <h2 id="samplesHeading">Or jump into a Taiwan scenario</h2>
+            <p class="muted">No file handy? Try a curated Taipei conversation pack right away.</p>
+          </div>
+        </div>
+        <div id="samplesGrid" class="samples-grid"></div>
+      </section>
+    </section>
+
+    <!-- ==================== VIEW 2: PRACTICE STUDIO ==================== -->
+    <section id="studioView" class="view hidden">
+      <!-- Optional Notice / Offline Banner -->
+      <div id="studioNotice" class="notice-banner hidden" role="status">
+        <span id="studioNoticeText"></span>
+        <button type="button" class="notice-action" id="studioNoticeAction">Add Gemini Key</button>
+      </div>
+
+      <!-- Active Source Context Summary -->
+      <article class="card context-card">
+        <div class="context-main">
+          <div class="context-media" id="contextMediaBox">
+            <img id="contextThumbImg" alt="Source material thumbnail" class="hidden" />
+            <div id="contextIconBadge" class="context-icon-badge"></div>
+          </div>
+          <div class="context-info">
+            <div class="context-meta-row">
+              <span class="badge badge-jade" id="contextSourceBadge"></span>
+              <span class="badge badge-subtle" id="contextModeBadge"></span>
+            </div>
+            <h2 id="contextTitle" class="context-title"></h2>
+            <p id="contextSummary" class="context-summary"></p>
+          </div>
+        </div>
+
+        <div class="vocab-strip" id="vocabStrip"></div>
+
+        <details class="context-details" id="extractedDetails">
+          <summary>View extracted highlights</summary>
+          <p id="extractedPreviewText"></p>
+        </details>
+      </article>
+
+      <!-- Sticky Toggleable Display Controls Bar (Requirement #3) -->
+      <div class="display-toolbar" role="region" aria-label="Display and audio controls">
+        <div class="toggle-group" role="group" aria-label="Toggle text display options">
+          <button type="button" class="toggle-pill active" id="toggleTraditional" data-layer="traditional" aria-pressed="true">
+            <span class="pill-glyph">繁</span>
+            <span>Traditional</span>
+          </button>
+          <button type="button" class="toggle-pill active" id="togglePinyin" data-layer="pinyin" aria-pressed="true">
+            <span class="pill-glyph">P</span>
+            <span>Pinyin</span>
+          </button>
+          <button type="button" class="toggle-pill active" id="toggleEnglish" data-layer="english" aria-pressed="true">
+            <span class="pill-glyph">En</span>
+            <span>English</span>
+          </button>
+          <button type="button" class="toggle-pill toggle-audio-only" id="toggleAudioOnly" aria-pressed="false" title="Hide all text for pure listening practice">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+            <span>Audio Only</span>
+          </button>
+        </div>
+
+        <div class="audio-controls-group">
+          <label class="inline-select-wrap" title="Taiwan Mandarin voice">
+            <span class="sr-only">Voice</span>
+            <select id="voiceSelect" class="compact-select"></select>
+          </label>
+          <label class="inline-select-wrap" title="Speaking speed">
+            <span class="sr-only">Speed</span>
+            <select id="speedSelect" class="compact-select">
+              <option value="slow">0.8× Slow</option>
+              <option value="normal" selected>1.0× Normal</option>
+              <option value="fast">1.15× Fast</option>
+            </select>
+          </label>
+          <button type="button" class="toggle-pill active" id="toggleAutoSpeak" aria-pressed="true" title="Automatically speak AI replies aloud">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <span>Auto-Speak</span>
+          </button>
+          <button type="button" class="toggle-pill stop-speaking-btn" id="toolbarStopSpeakingBtn" disabled aria-disabled="true" title="Immediately stop AI speech (shortcut: Esc)">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+            <span>Stop Speaking</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Two-column Studio Grid -->
+      <div class="studio-grid">
+        <!-- AI Conversation Partner Column -->
+        <section class="card chat-card" aria-labelledby="partnerName">
+          <div class="chat-header">
+            <div class="partner-profile">
+              <div class="partner-avatar" id="partnerAvatar">林</div>
+              <div>
+                <h3 id="partnerName">Partner</h3>
+                <p id="partnerRole" class="muted-sm">Taiwan Mandarin speaking partner</p>
+              </div>
+            </div>
+            <div class="chat-header-actions">
+              <label class="sr-only" for="difficultySelect">Conversation level</label>
+              <select id="difficultySelect" class="compact-select" title="Partner conversation level">
+                <option value="Beginner">Beginner</option>
+                <option value="Everyday" selected>Everyday</option>
+                <option value="Local">Local</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm" id="resetChatBtn" title="Restart conversation">Reset</button>
+            </div>
+          </div>
+
+          <!-- Focus on Uploaded Material Toggle Bar (Feature 1) -->
+          <div class="focus-mode-bar" role="region" aria-label="Conversation focus mode">
+            <button type="button" class="focus-toggle-btn active" id="focusModeToggleBtn" aria-pressed="true" title="Toggle strict focus on your uploaded document or photo">
+              <span class="focus-indicator-dot" aria-hidden="true"></span>
+              <span>Focus on Uploaded Material</span>
+            </button>
+            <span class="focus-mode-status badge badge-jade" id="focusModeStatusBadge">Strict File Mode</span>
+          </div>
+
+          <!-- Active Speaking Stage (highlights while AI speaks aloud) -->
+          <div id="speakingStage" class="speaking-stage hidden" aria-live="polite">
+            <div class="waveform" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+            <div class="speaking-stage-text">
+              <span class="speaking-label">Speaking Taiwan Mandarin…</span>
+              <span class="speaking-hint" id="speakingStageHint">Use the toggles above to hide text or go audio-only</span>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm stage-stop-btn" id="stopSpeakingBtn">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              <span>Stop Speaking</span>
+            </button>
+          </div>
+
+          <!-- Chat Messages List -->
+          <div id="chatMessages" class="chat-messages" role="log" aria-live="polite"></div>
+
+          <!-- Voice & Text Input Bar -->
+          <div class="chat-composer">
+            <div id="interimTranscript" class="interim-bar hidden">
+              <span class="rec-dot"></span>
+              <span id="interimText">Listening in Taiwan Mandarin…</span>
+            </div>
+
+            <div class="composer-row">
+              <button type="button" class="mic-btn" id="micBtn" aria-label="Speak using microphone" title="Tap to speak (shortcut: M)">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              </button>
+
+              <input
+                type="text"
+                id="chatInput"
+                class="chat-input"
+                placeholder="Tap the mic to speak, or type in Mandarin / English…"
+                autocomplete="off"
+              />
+
+              <button type="button" class="btn btn-primary" id="sendChatBtn">
+                <span>Send</span>
+              </button>
+
+              <button type="button" class="btn btn-outline end-stop-btn" id="endStopBtn" title="Immediately stop AI speaking, cancel mic recording, and abort pending reply (Esc)">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                <span>End</span>
+              </button>
+            </div>
+            <p class="composer-hint">Shortcuts: <kbd>M</kbd> toggle mic · <kbd>Space</kbd> replay last AI line · <kbd>Esc</kbd> stop &amp; reset</p>
+          </div>
+        </section>
+
+        <!-- Daily Conversation Generator Column -->
+        <section class="card sentences-card" aria-labelledby="sentencesHeading">
+          <div class="sentences-header">
+            <div>
+              <h3 id="sentencesHeading">Daily Conversation Pack</h3>
+              <p class="muted-sm">Practical Taiwan Mandarin sentences derived from your material.</p>
+            </div>
+            <span class="progress-badge" id="practiceProgressBadge">0 / 0 practiced</span>
+          </div>
+
+          <div class="filter-bar">
+            <div class="filter-chips" role="group" aria-label="Filter sentences by difficulty">
+              <button type="button" class="chip active" data-level="All">All</button>
+              <button type="button" class="chip" data-level="Easy">Easy</button>
+              <button type="button" class="chip" data-level="Medium">Medium</button>
+              <button type="button" class="chip" data-level="Difficult">Difficult</button>
+            </div>
+          </div>
+
+          <div class="generate-panel">
+            <div class="generate-controls">
+              <label class="sr-only" for="generateDifficultySelect">Difficulty for newly generated sentences</label>
+              <select id="generateDifficultySelect" class="compact-select generate-select" title="Difficulty level for generated sentences">
+                <option value="Easy">Easy</option>
+                <option value="Medium" selected>Medium</option>
+                <option value="Difficult">Difficult</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm generate-btn" id="generateMoreBtn">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                <span>Generate More Sentences</span>
+              </button>
+            </div>
+            <p class="generate-hint" id="generateDifficultyHint">Medium: Combines your file's content with new everyday Taiwan Mandarin vocabulary.</p>
+          </div>
+
+          <div id="generateErrorBanner" class="inline-error-banner hidden" role="alert">
+            <span id="generateErrorText"></span>
+            <button type="button" class="btn btn-outline btn-sm" id="retryGenerateBtn">Retry</button>
+          </div>
+
+          <div id="sentencesList" class="sentences-list"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: DEDICATED LOGIN / SIGN UP PAGE (/login & /signup) ==================== -->
+    <section id="authView" class="view auth-page" aria-labelledby="authPageTitle">
+      <div class="auth-page-shell">
+        <div class="auth-page-brand">
+          <a href="/" id="authBackHomeLink" class="back-link hidden">← Back to TaiTalk Studio</a>
+          <div class="auth-hero-brand">
+            <img src="/assets/logo.png" alt="TaiTalk logo" class="auth-page-logo" width="56" height="56" />
+            <div>
+              <h1 id="authPageTitle">Welcome to TaiTalk</h1>
+              <p class="muted">Save your uploads, thumbnails, and Taiwan Mandarin speaking packs across devices.</p>
+            </div>
+          </div>
+
+          <!-- Login & Privacy Notice (Feature 4) -->
+          <div class="privacy-notice-box auth-page-privacy" role="note" aria-label="Login and privacy notice">
+            <p class="privacy-notice-title">🔒 Login &amp; Privacy Notice</p>
+            <ul class="privacy-notice-list">
+              <li>Signing in is <strong>optional</strong> and only needed to save and revisit upload history across sessions.</li>
+              <li>Your email, profile name, and uploaded files/history are securely stored via <strong>Firebase</strong> (Authentication, Cloud Firestore, and Storage).</li>
+              <li>Uploaded content is processed by the AI solely to generate Taiwan Mandarin speaking practice and is never shared with other users.</li>
+              <li>You may delete saved history items or sign out at any time.</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="card auth-page-card">
+          <!-- Notice shown only if Firebase keys aren't configured in .env -->
+          <div id="firebaseNotConfiguredBanner" class="notice-banner hidden" role="status">
+            <span>Firebase keys are not set in <code>.env</code> yet. You can continue as a Guest right now, or follow <code>README.md</code> to enable cloud sign-in and history.</span>
+          </div>
+
+          <div class="segmented-tabs auth-tabs" role="tablist" aria-label="Authentication mode">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" id="authTabSignIn">Log In</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" id="authTabSignUp">Create Account</button>
+          </div>
+
+          <form id="authForm" class="auth-form" novalidate>
+            <div class="form-field hidden" id="authNameField">
+              <label for="authNameInput">Display Name</label>
+              <input type="text" id="authNameInput" placeholder="e.g., Alex Chen" autocomplete="name" />
+            </div>
+
+            <div class="form-field">
+              <label for="authEmailInput">Email</label>
+              <input type="email" id="authEmailInput" placeholder="you@example.com" autocomplete="email" required />
+            </div>
+
+            <div class="form-field">
+              <label for="authPasswordInput">Password</label>
+              <input type="password" id="authPasswordInput" placeholder="At least 6 characters" autocomplete="current-password" required />
+            </div>
+
+            <label class="checkbox-row hidden" id="authPrivacyAckRow">
+              <input type="checkbox" id="authPrivacyAckCheckbox" />
+              <span>I have read and acknowledge the <strong>Login &amp; Privacy Notice</strong> before creating my account.</span>
+            </label>
+
+            <div id="authErrorBox" class="auth-error hidden" role="alert">
+              <p id="authErrorText" class="auth-error-msg"></p>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="authSwitchToSignUpBtn">
+                Create Account with this email →
+              </button>
+            </div>
+
+            <button type="submit" class="btn btn-primary btn-lg btn-full" id="authSubmitBtn">Log In</button>
+          </form>
+
+          <div class="auth-or-divider"><span>or</span></div>
+
+          <button type="button" class="btn btn-outline btn-full google-btn" id="googleSignInBtn">
+            <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/>
+            </svg>
+            <span>Continue with Google</span>
+          </button>
+
+          <button type="button" class="btn btn-ghost btn-sm btn-full" id="continueAsGuestBtn">
+            Continue as Guest (no history saved)
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Subtle App Footer with Contact Owner / Report Issue (In-App Auto-Send) -->
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <span class="footer-brand">TaiTalk · Taiwan Mandarin Speaking Studio</span>
+      <button type="button" id="footerContactOwnerBtn" class="footer-contact-link">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><polyline points="22,6 12,13 2,6"/></svg>
+        <span>Contact Owner / Report Issue</span>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Loading Overlay during Document / Photo Analysis -->
+  <div id="loadingOverlay" class="loading-overlay hidden" role="alert" aria-live="assertive">
+    <div class="loading-card">
+      <div class="loading-spinner"></div>
+      <h3 id="loadingTitle">Analyzing your material…</h3>
+      <p id="loadingSubtitle" class="muted">Extracting context and crafting natural Taiwan Mandarin dialogue.</p>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <div>
+          <h3 id="settingsModalTitle">Studio Settings</h3>
+          <p class="muted-sm">Configure Gemini AI Vision &amp; test Taiwan Mandarin voices.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeSettingsBtn" aria-label="Close settings">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Owner-Only Gemini API Key & Model Settings (strictly hidden from Guests and regular users) -->
+        <div id="ownerGeminiSettingsSection" class="owner-section hidden">
+          <div class="owner-badge-row">
+            <span class="badge badge-jade">Owner Admin Settings</span>
+            <span class="muted-sm">Only visible to the verified app owner</span>
+          </div>
+
+          <div class="form-field">
+            <label for="apiKeyInput">Gemini API Key <span class="label-hint">(Owner server key)</span></label>
+            <input type="password" id="apiKeyInput" placeholder="Paste your Google AI Studio key (AIza…)" autocomplete="off" />
+            <p class="field-help">
+              Get or manage your key at
+              <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>.
+              Without a key, TaiTalk runs in offline fallback mode.
+            </p>
+          </div>
+
+          <div class="form-field">
+            <label for="modelSelect">Gemini Model</label>
+            <select id="modelSelect"></select>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="persistEnvCheckbox" />
+            <span>Save settings to local <code>.env</code> file on this computer</span>
+          </label>
+
+          <hr class="divider" />
+        </div>
+
+        <div class="form-field">
+          <label for="dailyLimitInput">Daily Upload Quota <span class="label-hint">(<code>MAX_DAILY_PDF_UPLOADS</code>)</span></label>
+          <div class="voice-test-row">
+            <input type="number" id="dailyLimitInput" min="1" max="1000" value="20" />
+            <button type="button" class="btn btn-outline" id="settingsResetUsageBtn">Reset Counter</button>
+          </div>
+          <p class="field-help" id="settingsUsageSummary">
+            Currently 0 / 20 used today. TaiTalk has no hard local storage limit — this tracks your configured daily quota / Gemini API rate limit (resets 00:00 PT).
+          </p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-field">
+          <label for="settingsVoiceSelect">Taiwan Mandarin Voice <span class="label-hint">(Curated Natural Voices)</span></label>
+          <div class="voice-test-row">
+            <select id="settingsVoiceSelect"></select>
+            <button type="button" class="btn btn-outline voice-preview-btn" id="testVoiceBtn">Preview Voice</button>
+            <button type="button" class="btn btn-ghost btn-sm stop-preview-btn hidden" id="stopPreviewVoiceBtn">Stop</button>
+          </div>
+          <p class="field-help" id="voicePreviewStatus">2 warm female &amp; 2 natural male voices with automatic Taiwan neural fallback.</p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="support-row">
+          <div>
+            <p class="support-title">Need help or found a bug?</p>
+            <p class="field-help">Send a message directly to the app owner inside TaiTalk.</p>
+          </div>
+          <button type="button" id="settingsContactOwnerBtn" class="btn btn-outline btn-sm">
+            Contact Owner
+          </button>
+        </div>
+
+        <!-- Account Danger Zone (visible to signed-in users ONLY; hidden from Guests) -->
+        <div id="settingsDeleteAccountSection" class="danger-zone hidden">
+          <hr class="divider" />
+          <div class="support-row">
+            <div>
+              <p class="support-title danger-title">Delete Account</p>
+              <p class="field-help">Permanently remove your account and all saved upload history.</p>
+            </div>
+            <button type="button" id="openDeleteAccountBtn" class="btn btn-danger btn-sm">
+              Delete Account
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-ghost hidden" id="clearKeyBtn">Clear Key</button>
+        <div class="footer-right">
+          <button type="button" class="btn btn-outline" id="cancelSettingsBtn">Cancel</button>
+          <button type="button" class="btn btn-primary" id="saveSettingsBtn">Save Settings</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Profile & Upload History Slide-Over Drawer (Feature 3) -->
+  <div id="historyBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="historyDrawer" class="history-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="historyDrawerTitle">
+    <div class="drawer-header">
+      <div>
+        <h3 id="historyDrawerTitle">Profile &amp; Upload History</h3>
+        <p class="muted-sm">Revisit past uploads or manage your saved practice packs.</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="closeHistoryBtn" aria-label="Close history panel">✕</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- Signed-in Profile Card -->
+      <div id="drawerProfileCard" class="profile-card hidden">
+        <div class="profile-avatar" id="drawerProfileAvatar">U</div>
+        <div class="profile-meta">
+          <p class="profile-name" id="drawerProfileName">Learner</p>
+          <p class="profile-email" id="drawerProfileEmail"></p>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" id="signOutBtn">Sign Out</button>
+      </div>
+
+      <!-- Guest Banner -->
+      <div id="drawerGuestBanner" class="guest-banner">
+        <p class="guest-title">Using TaiTalk as Guest</p>
+        <p class="muted-sm">Sign in to securely save your uploads, thumbnails, and generated sentences with Firebase and revisit them across devices.</p>
+        <button type="button" class="btn btn-primary btn-sm" id="drawerSignInBtn">Sign In / Create Account</button>
+      </div>
+
+      <div class="history-section-head">
+        <h4>Past Uploads</h4>
+        <button type="button" class="btn btn-ghost btn-sm hidden" id="refreshHistoryBtn">Refresh</button>
+      </div>
+
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </aside>
+
+  <!-- In-App Contact Owner / Report Issue Modal (Auto-Send via Backend SMTP) -->
+  <div id="contactModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="contactModalTitle">
+    <div class="modal modal-contact">
+      <div class="modal-header">
+        <div>
+          <h3 id="contactModalTitle">Contact Owner / Report Issue</h3>
+          <p class="muted-sm">Your message is sent directly to the TaiTalk owner.</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeContactBtn" aria-label="Close contact dialog">✕</button>
+      </div>
+
+      <form id="contactForm" novalidate>
+        <div class="modal-body">
+          <div id="contactNotConfiguredBanner" class="notice-banner hidden" role="status">
+            <span>Auto-send email is not configured on this server yet (<code>SMTP_EMAIL</code> &amp; <code>SMTP_PASSWORD</code> in <code>.env</code>). Messages can be sent once configured.</span>
+          </div>
+
+          <div class="form-field">
+            <label for="contactSubjectInput">Topic</label>
+            <select id="contactSubjectInput">
+              <option value="Issue Report" selected>Report a Bug / Issue</option>
+              <option value="Voice / Audio Feedback">Voice or Audio Feedback</option>
+              <option value="Feature Request">Feature Request</option>
+              <option value="General Question">General Question</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label for="contactEmailInput">Your Email <span class="label-hint">(Optional — for a reply)</span></label>
+            <input type="email" id="contactEmailInput" placeholder="you@example.com" autocomplete="email" />
+          </div>
+
+          <div class="form-field">
+            <label for="contactMessageInput">Message</label>
+            <textarea
+              id="contactMessageInput"
+              rows="5"
+              maxlength="4000"
+              placeholder="Describe what happened or what you'd like to share…"
+              required
+            ></textarea>
+          </div>
+
+          <div id="contactFeedback" class="contact-feedback hidden" role="status"></div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" id="cancelContactBtn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="sendContactBtn">Send Message</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete Account Confirmation Modal -->
+  <div id="deleteAccountModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="deleteAccountModalTitle">
+    <div class="modal modal-danger">
+      <div class="modal-header">
+        <div>
+          <h3 id="deleteAccountModalTitle">Delete Account</h3>
+          <p class="muted-sm">Permanent account removal</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="closeDeleteAccountBtn" aria-label="Close delete account dialog">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="danger-copy">
+          Are you sure you want to permanently delete your account? This action cannot be undone.
+        </p>
+        <p class="field-help">
+          All of your saved upload history, thumbnails, and generated sentences in Firebase will be permanently removed.
+        </p>
+
+        <!-- Re-authentication panel (shown if Firebase requires recent login) -->
+        <div id="deleteReauthPanel" class="reauth-panel hidden">
+          <p class="reauth-title">Quick identity check required</p>
+          <p class="field-help">
+            For security, please verify your identity before deleting your account — or sign out and log back in.
+          </p>
+
+          <div class="form-field hidden" id="deletePasswordField">
+            <label for="deletePasswordInput">Confirm your password</label>
+            <input type="password" id="deletePasswordInput" placeholder="Enter your current password" autocomplete="current-password" />
+          </div>
+
+          <button type="button" class="btn btn-outline btn-full google-btn hidden" id="deleteGoogleReauthBtn">
+            <svg class="google-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.9-5.5 3.9-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.6-2.5C16.8 3.4 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"/>
+            </svg>
+            <span>Verify with Google &amp; Delete</span>
+          </button>
+
+          <button type="button" class="btn btn-ghost btn-sm" id="deleteSignOutInsteadBtn">
+            Sign out and log back in instead
+          </button>
+        </div>
+
+        <p id="deleteAccountError" class="auth-error hidden" role="alert"></p>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline" id="cancelDeleteAccountBtn">Cancel</button>
+        <button type="button" class="btn btn-danger" id="confirmDeleteAccountBtn">Yes, Delete My Account</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <script type="module" src="/js/app.js?v=20261233"></script>
+</body>
+</html>
