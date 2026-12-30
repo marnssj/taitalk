@@ -237,6 +237,12 @@ def get_smtp_config() -> Dict[str, Any]:
     }
 
 
+def get_firebase_project_id() -> str:
+    """Return FIREBASE_PROJECT_ID directly from environment / .env for token verification."""
+    reload_env_if_changed()
+    return _clean_env_val("FIREBASE_PROJECT_ID")
+
+
 def get_firebase_public_config() -> Dict[str, Any]:
     """Return public Firebase Web SDK config read from .env (auto-reloads on edit)."""
     reload_env_if_changed()

@@ -15,6 +15,8 @@ let storage = null;
 let currentUser = null;
 let configured = false;
 let storageEnabled = false;
+let authReady = false;
+let authReadyPromise = null;
 let authListeners = new Set();
 
 async function loadFirebaseModules() {
@@ -86,18 +88,21 @@ export async function initFirebase(firebaseMeta) {
     }
     configured = true;
 
-    // Wait for the initial Firebase auth check (with a 2.5s safety cap) so we know
+    // Wait for the initial Firebase auth check (with a 3s safety cap) so we know
     // whether to show the Login/Sign Up page first without flashing the Home view.
-    await new Promise((resolve) => {
+    authReadyPromise = new Promise((resolve) => {
       let settled = false;
       const timer = setTimeout(() => {
         if (!settled) {
           settled = true;
-          resolve(null);
+          authReady = true;
+          currentUser = auth?.currentUser || currentUser || null;
+          resolve(currentUser);
         }
-      }, 2500);
+      }, 3000);
       mods.authMod.onAuthStateChanged(auth, (user) => {
-        currentUser = user || null;
+        currentUser = user || auth?.currentUser || null;
+        authReady = true;
         notifyListeners();
         if (!settled) {
           settled = true;
@@ -106,6 +111,7 @@ export async function initFirebase(firebaseMeta) {
         }
       });
     });
+    await authReadyPromise;
     return { enabled: true, storageEnabled, user: currentUser };
   } catch (err) {
     console.warn("Firebase initialization failed — falling back to Guest Mode.", err);
@@ -119,16 +125,43 @@ export function isFirebaseConfigured() {
   return configured;
 }
 
+export function isAuthReady() {
+  return authReady;
+}
+
+export async function waitForAuthReady() {
+  if (!configured || !auth) return currentUser;
+  if (typeof auth.authStateReady === "function") {
+    try {
+      await auth.authStateReady();
+      currentUser = auth.currentUser || currentUser || null;
+      authReady = true;
+    } catch {
+      // Fall back to tracked promise below.
+    }
+  } else if (authReadyPromise) {
+    await authReadyPromise;
+  }
+  return auth.currentUser || currentUser || null;
+}
+
 export function getCurrentUser() {
-  return currentUser;
+  // Prefer live SDK auth.currentUser so state is never stale after reloads or popups.
+  return auth?.currentUser || currentUser || null;
 }
 
 /** Return the signed-in user's fresh Firebase ID token for backend verification. */
 export async function getIdToken(forceRefresh = false) {
-  if (!configured || !auth?.currentUser) return null;
+  if (!configured || !auth) return null;
+  let user = auth.currentUser;
+  if (!user) {
+    user = await waitForAuthReady();
+  }
+  if (!user) return null;
   try {
-    return await auth.currentUser.getIdToken(forceRefresh);
-  } catch {
+    return await user.getIdToken(forceRefresh);
+  } catch (err) {
+    console.warn("Could not retrieve Firebase ID token:", err?.code || err?.message);
     return null;
   }
 }

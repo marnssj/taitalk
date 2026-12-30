@@ -133,19 +133,29 @@ export async function generateMoreSentences({ context, existingSentences, diffic
   return parseJsonOrThrow(res);
 }
 
-export async function fetchTtsAudio({ text, voice, speed, signal }) {
+export function buildTtsStreamUrl({ text, voice, speed }) {
+  const params = new URLSearchParams({
+    text,
+    voice: voice || "gemini:Kore",
+    speed: speed || "normal",
+  });
+  return `/api/tts/stream?${params.toString()}`;
+}
+
+export async function fetchTtsAudio({ text, voice, speed, signal, preferFast = false }) {
   const res = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice, speed }),
+    body: JSON.stringify({ text, voice, speed, prefer_fast: Boolean(preferFast) }),
     signal,
   });
   if (!res.ok) {
     throw new Error(`TTS unavailable (${res.status})`);
   }
   const engine = res.headers.get("X-TTS-Engine") || "unknown";
+  const cache = res.headers.get("X-TTS-Cache") || "MISS";
   const blob = await res.blob();
-  return { blob, engine };
+  return { blob, engine, cache };
 }
 
 export async function sendContactMessage({ subject, message, senderEmail, senderName, idToken = null }) {

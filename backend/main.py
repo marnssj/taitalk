@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from fastapi import FastAPI, File, Header, HTTPException, Response, UploadFile
+from fastapi import FastAPI, File, Header, HTTPException, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -40,7 +40,13 @@ from .gemini_service import (
     generate_more_sentences_with_gemini,
     normalize_difficulty,
 )
-from .tts_service import synthesize_taiwan_mandarin
+from .tts_service import (
+    get_cached_tts,
+    sanitize_spoken_text,
+    should_stream_edge_fast,
+    stream_edge_tts,
+    synthesize_taiwan_mandarin,
+)
 from .usage_tracker import get_usage, record_rate_limit, record_upload, reset_usage
 
 app = FastAPI(
@@ -93,6 +99,7 @@ class TTSPayload(BaseModel):
     text: str = Field(..., min_length=1, max_length=1000)
     voice: str = "gemini:Kore"
     speed: str = "normal"
+    prefer_fast: bool = False
 
 
 class ContactPayload(BaseModel):
@@ -414,15 +421,82 @@ def contact_owner(
         ) from exc
 
 
+@app.get("/api/tts/stream")
+async def stream_text_to_speech(
+    text: str = Query(..., min_length=1, max_length=1000),
+    voice: str = Query(default="gemini:Kore"),
+    speed: str = Query(default="normal"),
+) -> Response:
+    """Progressive low-latency edge-tts MP3 stream for instant AI reply playback."""
+    cleaned = sanitize_spoken_text(text)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Text to synthesize cannot be empty.")
+
+    cached = get_cached_tts(cleaned, voice=voice, speed=speed, prefer_fast=True)
+    if cached is not None:
+        return Response(
+            content=cached[0],
+            media_type=cached[1],
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-TTS-Engine": cached[2],
+                "X-TTS-Cache": "HIT",
+            },
+        )
+
+    return StreamingResponse(
+        stream_edge_tts(cleaned, voice=voice, speed=speed),
+        media_type="audio/mpeg",
+        headers={
+            "Cache-Control": "public, max-age=86400",
+            "X-TTS-Engine": "edge-tts",
+            "X-TTS-Cache": "MISS",
+        },
+    )
+
+
 @app.post("/api/tts")
 async def text_to_speech(payload: TTSPayload) -> Response:
-    """Synthesize warm, human-like Taiwan Mandarin audio (Gemini TTS + edge-tts fallback)."""
+    """Synthesize warm, human-like Taiwan Mandarin audio with fast streaming & caching."""
+    api_key = resolve_gemini_key()
+    cached = get_cached_tts(
+        payload.text,
+        voice=payload.voice,
+        speed=payload.speed,
+        prefer_fast=payload.prefer_fast,
+    )
+    if cached is not None:
+        return Response(
+            content=cached[0],
+            media_type=cached[1],
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-TTS-Engine": cached[2],
+                "X-TTS-Cache": "HIT",
+            },
+        )
+
+    # Use single-stream edge-tts immediately for fast replies, no Gemini key, or cooldown.
+    if should_stream_edge_fast(payload.voice, api_key, prefer_fast=payload.prefer_fast):
+        if not sanitize_spoken_text(payload.text):
+            raise HTTPException(status_code=400, detail="Text to synthesize cannot be empty.")
+        return StreamingResponse(
+            stream_edge_tts(payload.text, voice=payload.voice, speed=payload.speed),
+            media_type="audio/mpeg",
+            headers={
+                "Cache-Control": "public, max-age=86400",
+                "X-TTS-Engine": "edge-tts",
+                "X-TTS-Cache": "MISS",
+            },
+        )
+
     try:
-        audio_bytes, media_type, engine_used = await synthesize_taiwan_mandarin(
+        audio_bytes, media_type, engine_used, cache_hit = await synthesize_taiwan_mandarin(
             text=payload.text,
             voice=payload.voice,
             speed=payload.speed,
-            gemini_api_key=resolve_gemini_key(),
+            gemini_api_key=api_key,
+            prefer_fast=False,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -438,6 +512,7 @@ async def text_to_speech(payload: TTSPayload) -> Response:
         headers={
             "Cache-Control": "public, max-age=86400",
             "X-TTS-Engine": engine_used,
+            "X-TTS-Cache": "HIT" if cache_hit else "MISS",
         },
     )
 

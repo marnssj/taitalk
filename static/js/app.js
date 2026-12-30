@@ -17,8 +17,8 @@ import {
   sendContactMessage,
   setStoredApiKey,
   setStoredModel,
-} from "./api.js?v=20261234";
-import { createCaptureController } from "./capture.js?v=20261234";
+} from "./api.js?v=20261235";
+import { createCaptureController } from "./capture.js?v=20261235";
 import {
   deleteCurrentUserAccount,
   deleteHistoryItem,
@@ -35,15 +35,19 @@ import {
   signOutUser,
   signUpWithEmail,
   updateHistorySentences,
-} from "./firebase_service.js?v=20261234";
+  waitForAuthReady,
+} from "./firebase_service.js?v=20261235";
 import {
   createSpeechRecognizer,
   isAiSpeaking,
   onSpeechStop,
+  preloadTtsAudio,
+  setActiveHighlightEl,
   speakTaiwanMandarin,
   stopSpeaking,
-} from "./speech.js?v=20261234";
-import { createDisplayController } from "./toggles.js?v=20261234";
+  unlockAudioPlayback,
+} from "./speech.js?v=20261235";
+import { createDisplayController } from "./toggles.js?v=20261235";
 
 const VOICE_PREVIEW_TEXT = "哈囉！你好，我是你的台灣華語練習夥伴，今天想聊什麼呢？";
 const FAREWELL_MESSAGE = {
@@ -824,6 +828,10 @@ async function handleSendChat(overrideText = null) {
   const text = (overrideText !== null ? overrideText : input.value).trim();
   if (!text) return;
 
+  // Unlock the shared mobile Audio element right inside the user tap gesture so
+  // the AI reply audio starts immediately without autoplay stalling.
+  unlockAudioPlayback();
+
   // If the user taps Send while the mic is still listening, cancel the turn without discarding their text.
   if (recognizer.isListening()) {
     recognizer.cancel();
@@ -882,17 +890,36 @@ async function handleSendChat(overrideText = null) {
     };
     state.messages.push(aiMsg);
     state.lastAiText = aiMsg.traditional;
-    renderChatMessages();
 
-    if (display.getPrefs().autoSpeak) {
-      const bubbles = document.querySelectorAll("#chatMessages .msg.assistant .msg-bubble");
-      const lastBubble = bubbles[bubbles.length - 1] || null;
+    const selectedVoice = getSelectedVoice();
+    const selectedSpeed = getSelectedSpeed();
+    const shouldAutoSpeak = display.getPrefs().autoSpeak;
+
+    // Start fetching/streaming audio in parallel with rendering the message so playback
+    // begins immediately instead of waiting for sequential DOM work or clicks.
+    if (shouldAutoSpeak) {
       speakTaiwanMandarin({
         text: aiMsg.traditional,
-        voice: getSelectedVoice(),
-        speed: getSelectedSpeed(),
-        highlightEl: lastBubble,
+        voice: selectedVoice,
+        speed: selectedSpeed,
+        preferFast: true,
       });
+    } else {
+      preloadTtsAudio({
+        text: aiMsg.traditional,
+        voice: selectedVoice,
+        speed: selectedSpeed,
+        preferFast: true,
+      });
+    }
+
+    renderChatMessages();
+    if (shouldAutoSpeak) {
+      const bubbles = document.querySelectorAll("#chatMessages .msg.assistant .msg-bubble");
+      const lastBubble = bubbles[bubbles.length - 1] || null;
+      if (lastBubble) {
+        setActiveHighlightEl(lastBubble);
+      }
     }
   } catch (err) {
     if (err?.name === "AbortError") {
@@ -1403,6 +1430,12 @@ function openContactModal() {
   const notCfg = document.getElementById("contactNotConfiguredBanner");
 
   syncContactModalAuthState();
+  // Also re-check after Firebase authStateReady in case the modal opened immediately after page load.
+  waitForAuthReady().then(() => {
+    if (!modal?.classList.contains("hidden")) {
+      syncContactModalAuthState();
+    }
+  });
   if (feedback) {
     feedback.className = "contact-feedback hidden";
     feedback.textContent = "";
@@ -1433,13 +1466,6 @@ async function handleContactSubmit(event) {
     feedback.textContent = text;
   };
 
-  const user = getCurrentUser();
-  if (!user) {
-    syncContactModalAuthState();
-    showFeedback("Please sign in first to send a message to the owner.", "error");
-    return;
-  }
-
   if (message.length < 5) {
     showFeedback("Please type a brief message (at least 5 characters) before sending.", "error");
     return;
@@ -1448,12 +1474,22 @@ async function handleContactSubmit(event) {
   sendBtn.disabled = true;
   sendBtn.textContent = "Sending…";
   try {
-    const idToken = await getIdToken();
-    if (!idToken) {
+    // Wait for live Firebase Auth state so page-load timing never shows a false "not signed in".
+    const user = (await waitForAuthReady()) || getCurrentUser();
+    if (!user) {
       syncContactModalAuthState();
-      showFeedback("Your sign-in session expired. Please sign in again to send your message.", "error");
+      showFeedback("Please sign in first to send a message to the owner.", "error");
       return;
     }
+
+    // Force-refresh the ID token so expired tokens are never sent to the backend.
+    const idToken = await getIdToken(true);
+    if (!idToken) {
+      syncContactModalAuthState();
+      showFeedback("Could not verify your sign-in session. Please sign out and sign back in.", "error");
+      return;
+    }
+
     const res = await sendContactMessage({
       subject,
       message,
@@ -2145,6 +2181,7 @@ function bindGlobalEvents() {
   });
 
   document.getElementById("micBtn").addEventListener("click", () => {
+    unlockAudioPlayback();
     recognizer.toggle(document.getElementById("chatInput")?.value || "");
   });
   document.getElementById("clearTranscriptBtn")?.addEventListener("click", () => {

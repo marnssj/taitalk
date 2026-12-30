@@ -1,17 +1,154 @@
 /**
- * Taiwan Mandarin speech synthesis (neural edge-tts + browser fallback)
+ * Taiwan Mandarin speech synthesis (progressive edge-tts streaming, in-memory cache,
+ * mobile-safe unlocked Audio element reuse, browser fallback)
  * and Web Speech API microphone recognition (zh-TW).
  */
 
-import { fetchTtsAudio } from "./api.js?v=20261234";
+import { buildTtsStreamUrl, fetchTtsAudio } from "./api.js?v=20261235";
 
-let currentAudio = null;
-let currentAudioUrl = null;
+const CLIENT_TTS_CACHE_MAX = 80;
+const SILENT_WAV_DATA_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+// Single reusable Audio element unlocked on the user's first tap so iOS Safari / Android Chrome
+// allow asynchronous AI reply playback immediately without autoplay stalls.
+let sharedAudio = null;
+let sharedAudioUnlocked = false;
 let currentTtsAbort = null;
 let activeTargetEl = null;
 let speakingActive = false;
 let speakingToken = 0;
 let stopListeners = new Set();
+
+// Client-side LRU cache of object URLs keyed by voice|speed|preferFast|text.
+const clientAudioCache = new Map();
+// Deduplicate concurrent fetches for the exact same phrase.
+const inflightAudioMap = new Map();
+
+function getOrCreateSharedAudio() {
+  if (!sharedAudio && typeof Audio !== "undefined") {
+    sharedAudio = new Audio();
+    sharedAudio.preload = "auto";
+    sharedAudio.playsInline = true;
+    sharedAudio.setAttribute?.("playsinline", "");
+  }
+  return sharedAudio;
+}
+
+/**
+ * Unlock audio playback inside a user gesture (Send, Mic, Listen, Preview).
+ * Safe and lightweight on both desktop and mobile browsers.
+ */
+export function unlockAudioPlayback() {
+  const audio = getOrCreateSharedAudio();
+  if (!audio || sharedAudioUnlocked) return;
+  try {
+    // Only prime if nothing is currently speaking.
+    if (speakingActive) return;
+    audio.muted = true;
+    audio.src = SILENT_WAV_DATA_URI;
+    const p = audio.play();
+    if (p && typeof p.then === "function") {
+      p.then(() => {
+        if (!speakingActive) {
+          audio.pause();
+          audio.currentTime = 0;
+        }
+        audio.muted = false;
+        sharedAudioUnlocked = true;
+      }).catch(() => {
+        audio.muted = false;
+      });
+    } else {
+      audio.muted = false;
+      sharedAudioUnlocked = true;
+    }
+  } catch {
+    audio.muted = false;
+  }
+}
+
+function makeClientCacheKey(text, voice, speed, preferFast) {
+  return `${preferFast ? "fast" : "full"}|${voice}|${speed}|${text}`;
+}
+
+function getCachedClientAudio(key) {
+  const entry = clientAudioCache.get(key);
+  if (!entry) return null;
+  // Refresh LRU order.
+  clientAudioCache.delete(key);
+  clientAudioCache.set(key, entry);
+  return entry;
+}
+
+function putCachedClientAudio(key, entry) {
+  if (clientAudioCache.has(key)) {
+    const old = clientAudioCache.get(key);
+    if (old?.url && old.url !== entry.url) {
+      try {
+        URL.revokeObjectURL(old.url);
+      } catch {
+        // Ignore revoke errors.
+      }
+    }
+    clientAudioCache.delete(key);
+  }
+  clientAudioCache.set(key, entry);
+  while (clientAudioCache.size > CLIENT_TTS_CACHE_MAX) {
+    const oldestKey = clientAudioCache.keys().next().value;
+    const oldest = clientAudioCache.get(oldestKey);
+    if (oldest?.url) {
+      try {
+        URL.revokeObjectURL(oldest.url);
+      } catch {
+        // Ignore revoke errors.
+      }
+    }
+    clientAudioCache.delete(oldestKey);
+  }
+}
+
+function fetchAndCacheTts(text, voice, speed, preferFast, signal) {
+  const key = makeClientCacheKey(text, voice, speed, preferFast);
+  const cached = getCachedClientAudio(key);
+  if (cached) {
+    return Promise.resolve({ ...cached, fromClientCache: true });
+  }
+  // Also allow "full" mode to reuse a previously fetched "fast" entry? Keep separate so explicit
+  // Gemini voice previews stay faithful, while repeated chat/preload calls hit the exact same key.
+  const inflight = inflightAudioMap.get(key);
+  if (inflight) {
+    return inflight;
+  }
+
+  const req = fetchTtsAudio({ text, voice, speed, signal, preferFast })
+    .then(({ blob, engine, cache }) => {
+      const url = URL.createObjectURL(blob);
+      const entry = { url, engine, cache };
+      putCachedClientAudio(key, entry);
+      return entry;
+    })
+    .finally(() => {
+      inflightAudioMap.delete(key);
+    });
+
+  inflightAudioMap.set(key, req);
+  return req;
+}
+
+/**
+ * Start fetching/preloading TTS audio immediately (e.g., as soon as AI reply text arrives)
+ * without interrupting current playback or creating duplicate requests.
+ */
+export function preloadTtsAudio({ text, voice = "gemini:Kore", speed = "normal", preferFast = true }) {
+  const cleaned = (text || "").trim();
+  if (!cleaned) return null;
+  const key = makeClientCacheKey(cleaned, voice, speed, preferFast);
+  if (getCachedClientAudio(key) || inflightAudioMap.has(key)) {
+    return inflightAudioMap.get(key) || Promise.resolve(getCachedClientAudio(key));
+  }
+  return fetchAndCacheTts(cleaned, voice, speed, preferFast, undefined).catch(() => null);
+}
 
 /** Register a callback invoked whenever active speech stops/is cancelled. */
 export function onSpeechStop(cb) {
@@ -26,6 +163,13 @@ function notifyStopListeners() {
     } catch {
       // Ignore listener errors.
     }
+  }
+}
+
+function setStageLabel(text) {
+  const label = document.getElementById("speakingStageLabel");
+  if (label && text) {
+    label.textContent = text;
   }
 }
 
@@ -55,11 +199,23 @@ function clearSpeakingVisuals() {
     activeTargetEl = null;
   }
   document.getElementById("speakingStage")?.classList.add("hidden");
+  setStageLabel("Speaking Taiwan Mandarin…");
   setSpeakingControlsState(false, "Stop Speaking");
 }
 
 export function isAiSpeaking() {
   return speakingActive;
+}
+
+/** Attach or replace the highlighted DOM bubble for the currently active speech turn. */
+export function setActiveHighlightEl(el) {
+  if (activeTargetEl && activeTargetEl !== el) {
+    activeTargetEl.classList.remove("is-speaking");
+  }
+  activeTargetEl = speakingActive ? el || null : null;
+  if (activeTargetEl) {
+    activeTargetEl.classList.add("is-speaking");
+  }
 }
 
 export function stopSpeaking() {
@@ -70,20 +226,17 @@ export function stopSpeaking() {
     currentTtsAbort.abort();
     currentTtsAbort = null;
   }
-  if (currentAudio) {
+  if (sharedAudio) {
     try {
-      currentAudio.onended = null;
-      currentAudio.onerror = null;
-      currentAudio.pause();
-      currentAudio.currentTime = 0;
+      sharedAudio.onplaying = null;
+      sharedAudio.oncanplay = null;
+      sharedAudio.onended = null;
+      sharedAudio.onerror = null;
+      sharedAudio.pause();
+      sharedAudio.currentTime = 0;
     } catch {
       // Ignore media element reset errors.
     }
-    currentAudio = null;
-  }
-  if (currentAudioUrl) {
-    URL.revokeObjectURL(currentAudioUrl);
-    currentAudioUrl = null;
   }
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
@@ -119,12 +272,74 @@ function speakWithBrowserFallback(text, speed, token, onEnd) {
   return true;
 }
 
+function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
+  return new Promise((resolve, reject) => {
+    const audio = getOrCreateSharedAudio();
+    if (!audio || token !== speakingToken) {
+      reject(new Error("Audio element unavailable"));
+      return;
+    }
+
+    let settled = false;
+    const finishPlay = () => {
+      if (token !== speakingToken) return;
+      setStageLabel("Speaking Taiwan Mandarin…");
+      onStatus?.("playing", engineLabel);
+    };
+
+    audio.muted = false;
+    audio.onplaying = finishPlay;
+    audio.onended = () => {
+      if (token === speakingToken) {
+        stopSpeaking();
+        onStatus?.("ended", engineLabel);
+      }
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    audio.onerror = () => {
+      if (!settled) {
+        settled = true;
+        reject(new Error("Audio stream playback error"));
+      }
+    };
+
+    audio.src = srcUrl;
+    audio.load();
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.then === "function") {
+      playPromise
+        .then(() => {
+          if (token === speakingToken) {
+            settled = true;
+            setStageLabel("Speaking Taiwan Mandarin…");
+            onStatus?.("playing", engineLabel);
+            resolve();
+          }
+        })
+        .catch((err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+    } else {
+      settled = true;
+      finishPlay();
+      resolve();
+    }
+  });
+}
+
 export async function speakTaiwanMandarin({
   text,
-  voice = "zh-TW-HsiaoChenNeural",
+  voice = "gemini:Kore",
   speed = "normal",
   highlightEl = null,
   showStage = true,
+  preferFast = false,
   onStatus = null,
 }) {
   const cleaned = (text || "").trim();
@@ -140,35 +355,48 @@ export async function speakTaiwanMandarin({
   if (showStage) {
     document.getElementById("speakingStage")?.classList.remove("hidden");
   }
+  setStageLabel("Loading audio…");
   setSpeakingControlsState(true, "Stop Speaking");
   onStatus?.("loading");
+
+  const key = makeClientCacheKey(cleaned, voice, speed, preferFast);
+  const cached = getCachedClientAudio(key);
+
+  // Instant playback when already cached or preloaded in memory.
+  if (cached?.url) {
+    try {
+      await playOnSharedAudio(cached.url, myToken, cached.engine, onStatus);
+      return;
+    } catch {
+      if (myToken !== speakingToken) return;
+      // Fall through to stream / browser fallback if cached blob failed.
+    }
+  }
+
+  // Low-latency progressive streaming path for AI replies (starts playing on first MP3 chunk).
+  if (preferFast) {
+    const streamUrl = buildTtsStreamUrl({ text: cleaned, voice, speed });
+    try {
+      await playOnSharedAudio(streamUrl, myToken, "edge-tts", onStatus);
+      return;
+    } catch (err) {
+      if (myToken !== speakingToken) {
+        onStatus?.("stopped");
+        return;
+      }
+      // Fall back to cached/buffered POST or browser speech synthesis.
+    }
+  }
 
   currentTtsAbort = new AbortController();
   const signal = currentTtsAbort.signal;
 
   try {
-    const { blob, engine } = await fetchTtsAudio({ text: cleaned, voice, speed, signal });
+    const entry = await fetchAndCacheTts(cleaned, voice, speed, preferFast, signal);
     if (myToken !== speakingToken) return;
 
     currentTtsAbort = null;
-    currentAudioUrl = URL.createObjectURL(blob);
-    currentAudio = new Audio(currentAudioUrl);
-    currentAudio.onended = () => {
-      if (myToken === speakingToken) {
-        stopSpeaking();
-        onStatus?.("ended", engine);
-      }
-    };
-    currentAudio.onerror = () => {
-      if (myToken === speakingToken) {
-        stopSpeaking();
-        onStatus?.("error", engine);
-      }
-    };
-    await currentAudio.play();
-    if (myToken === speakingToken) {
-      onStatus?.("playing", engine);
-    }
+    await playOnSharedAudio(entry.url, myToken, entry.engine, onStatus);
   } catch (err) {
     if (err?.name === "AbortError" || myToken !== speakingToken) {
       onStatus?.("stopped");
@@ -184,6 +412,7 @@ export async function speakTaiwanMandarin({
       clearSpeakingVisuals();
       onStatus?.("unavailable");
     } else {
+      setStageLabel("Speaking Taiwan Mandarin…");
       onStatus?.("playing", "browser");
     }
   }
