@@ -148,10 +148,14 @@ export async function fetchTtsAudio({ text, voice, speed, signal }) {
   return { blob, engine };
 }
 
-export async function sendContactMessage({ subject, message, senderEmail, senderName }) {
+export async function sendContactMessage({ subject, message, senderEmail, senderName, idToken = null }) {
+  const headers = { "Content-Type": "application/json" };
+  if (idToken) {
+    headers.Authorization = `Bearer ${idToken}`;
+  }
   const res = await fetch("/api/contact", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({
       subject,
       message,

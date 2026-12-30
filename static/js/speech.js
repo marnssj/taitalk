@@ -3,7 +3,7 @@
  * and Web Speech API microphone recognition (zh-TW).
  */
 
-import { fetchTtsAudio } from "./api.js?v=20261231";
+import { fetchTtsAudio } from "./api.js?v=20261234";
 
 let currentAudio = null;
 let currentAudioUrl = null;
@@ -190,18 +190,49 @@ export async function speakTaiwanMandarin({
 }
 
 /**
- * Create a push/toggle microphone recognizer locked to Taiwan Mandarin (zh-TW).
+ * Combine an existing text prefix with a newly recognized Mandarin snippet cleanly.
  */
-export function createSpeechRecognizer({ onInterim, onFinal, onError, onStateChange }) {
+function mergeTranscript(baseText, snippet) {
+  const base = String(baseText || "").trim();
+  const next = String(snippet || "").trim();
+  if (!base) return next;
+  if (!next) return base;
+  // Avoid adding an extra space between consecutive Chinese characters.
+  const endsWithCjk = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]$/.test(base);
+  const startsWithCjk = /^[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/.test(next);
+  return endsWithCjk && startsWithCjk ? `${base}${next}` : `${base} ${next}`;
+}
+
+/**
+ * Create a mobile- and desktop-reliable toggle microphone recognizer locked to Taiwan Mandarin (zh-TW).
+ *
+ * Key Web Speech API safeguards:
+ * - Creates a fresh SpeechRecognition instance per session to prevent Android/iOS InvalidStateError freezes.
+ * - Rebuilds transcripts across 0..event.results.length - 1 to avoid duplicate chunks on Android Chrome.
+ * - Uses continuous=false and interimResults=true for reliable mobile turn endings.
+ * - Keeps lastCombined fallback text when mobile browsers end without marking the last chunk isFinal.
+ * - Never auto-sends or wipes captured text on onend/onerror; emits onPaused(text) so the user can review and tap Send.
+ */
+export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, onStateChange }) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   const supported = Boolean(SpeechRec);
-  let recognition = null;
-  let isListening = false;
-  let finalBuffer = "";
-  let cancelled = false;
 
-  function init() {
-    if (!supported) return null;
+  let recognition = null;
+  let state = "idle"; // "idle" | "starting" | "listening" | "stopping"
+  let sessionId = 0;
+  let baseText = "";
+  let finalBuffer = "";
+  let lastCombined = "";
+  let cancelled = false;
+  let pendingError = null;
+
+  function emitState(nextState) {
+    state = nextState;
+    const active = nextState === "starting" || nextState === "listening";
+    onStateChange?.(active, nextState);
+  }
+
+  function createSessionRecognition(mySessionId) {
     const rec = new SpeechRec();
     rec.lang = "zh-TW";
     rec.continuous = false;
@@ -209,99 +240,185 @@ export function createSpeechRecognizer({ onInterim, onFinal, onError, onStateCha
     rec.maxAlternatives = 1;
 
     rec.onstart = () => {
-      isListening = true;
-      cancelled = false;
-      finalBuffer = "";
-      onStateChange?.(true);
+      if (mySessionId !== sessionId) return;
+      emitState("listening");
     };
 
     rec.onresult = (event) => {
-      let interim = "";
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const transcript = event.results[i][0].transcript;
-        if (event.results[i].isFinal) {
-          finalBuffer += transcript;
+      if (mySessionId !== sessionId || cancelled) return;
+
+      // Rebuild from index 0 every time so Android Chrome cumulative results never duplicate words.
+      let fullFinal = "";
+      let fullInterim = "";
+      for (let i = 0; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        const piece = (result?.[0]?.transcript || "").trim();
+        if (!piece) continue;
+        if (result.isFinal) {
+          fullFinal = fullFinal ? mergeTranscript(fullFinal, piece) : piece;
         } else {
-          interim += transcript;
+          fullInterim = fullInterim ? mergeTranscript(fullInterim, piece) : piece;
         }
       }
-      onInterim?.((finalBuffer + interim).trim());
+
+      if (fullFinal) {
+        finalBuffer = fullFinal;
+      }
+      const sessionText = mergeTranscript(fullFinal || finalBuffer, fullInterim);
+      if (sessionText) {
+        lastCombined = sessionText;
+      }
+      const merged = mergeTranscript(baseText, sessionText);
+      onInterim?.(merged);
     };
 
     rec.onerror = (event) => {
-      const code = event.error;
+      if (mySessionId !== sessionId) return;
+      const code = event?.error || "";
+      if (code === "aborted") return;
+
       if (code === "no-speech") {
-        onError?.("No speech detected. Try speaking a bit closer to the mic.");
+        // Keep whatever text the user already had; only inform if nothing was captured this turn.
+        if (!lastCombined) {
+          pendingError = "No speech detected. Tap the mic and try speaking a bit closer.";
+        }
       } else if (code === "not-allowed" || code === "service-not-allowed") {
-        onError?.("Microphone access was denied. Enable mic permission in your browser settings.");
-      } else if (code !== "aborted") {
-        onError?.(`Speech recognition error: ${code}`);
+        pendingError = "Microphone access was denied. Enable mic permission in your browser settings.";
+      } else if (code === "audio-capture") {
+        pendingError = "No microphone found. Check that your device microphone is connected and available.";
+      } else if (code === "network") {
+        pendingError = "Network error during speech recognition. Your text so far was kept.";
+      } else {
+        pendingError = `Speech recognition stopped (${code}). Any captured text was kept.`;
       }
     };
 
     rec.onend = () => {
-      const text = cancelled ? "" : finalBuffer.trim();
-      isListening = false;
+      if (mySessionId !== sessionId) return;
+      recognition = null;
+
+      const capturedSession = (lastCombined || finalBuffer).trim();
+      const mergedText = cancelled ? "" : mergeTranscript(baseText, capturedSession);
+      const errToReport = cancelled ? null : pendingError;
+      const wasCancelled = cancelled;
+
       cancelled = false;
+      pendingError = null;
       finalBuffer = "";
-      onStateChange?.(false);
-      if (text) {
-        onFinal?.(text);
+      lastCombined = "";
+      baseText = "";
+
+      emitState("idle");
+
+      if (errToReport) {
+        onError?.(errToReport, mergedText);
+      }
+      if (!wasCancelled) {
+        // Keep transcript ready in the input box for review/editing — never auto-send.
+        if (onPaused) {
+          onPaused(mergedText, Boolean(capturedSession));
+        } else if (mergedText && onFinal) {
+          onFinal(mergedText);
+        }
       }
     };
 
     return rec;
   }
 
-  function start() {
+  function start(existingText = "") {
     if (!supported) {
-      onError?.("Your browser does not support voice input. Try Chrome or Edge, or type below.");
+      onError?.("Your browser does not support voice input. Try Chrome, Edge, or Safari, or type below.", existingText);
       return;
     }
-    stopSpeaking();
-    if (!recognition) recognition = init();
-    try {
-      recognition.start();
-    } catch {
-      // Restart cleanly if browser says recognition was already active.
-      recognition.stop();
+    if (state === "starting" || state === "listening") {
+      return;
     }
-  }
-
-  function stop() {
-    if (recognition && isListening) {
-      recognition.stop();
-    }
-  }
-
-  /** Immediately abort active recording and discard any partial transcript. */
-  function cancel() {
-    cancelled = true;
-    finalBuffer = "";
+    // If browser is still finishing a stop transition, abort cleanly before starting fresh.
     if (recognition) {
       try {
         recognition.abort();
       } catch {
-        // Ignore if already idle.
+        // Ignore stale instance errors.
       }
+      recognition = null;
     }
-    if (isListening) {
-      isListening = false;
-      onStateChange?.(false);
+
+    stopSpeaking();
+
+    sessionId += 1;
+    const mySessionId = sessionId;
+    baseText = String(existingText || "").trim();
+    finalBuffer = "";
+    lastCombined = "";
+    cancelled = false;
+    pendingError = null;
+
+    emitState("starting");
+    const rec = createSessionRecognition(mySessionId);
+    recognition = rec;
+
+    try {
+      rec.start();
+    } catch {
+      // One clean recovery attempt with a brand-new instance if browser reports busy state.
+      recognition = null;
+      emitState("idle");
+      onError?.("Microphone is resetting. Please tap the mic again.", baseText);
     }
   }
 
-  function toggle() {
-    if (isListening) {
+  /** Stop recording gracefully while keeping any recognized transcript. */
+  function stop() {
+    if (!recognition || state === "idle" || state === "stopping") return;
+    emitState("stopping");
+    try {
+      recognition.stop();
+    } catch {
+      const mergedText = mergeTranscript(baseText, (lastCombined || finalBuffer).trim());
+      recognition = null;
+      emitState("idle");
+      onPaused?.(mergedText, Boolean(lastCombined || finalBuffer));
+    }
+  }
+
+  /** Immediately abort active recording and discard any in-progress turn transcript. */
+  function cancel() {
+    cancelled = true;
+    pendingError = null;
+    finalBuffer = "";
+    lastCombined = "";
+    baseText = "";
+    sessionId += 1;
+    if (recognition) {
+      const rec = recognition;
+      recognition = null;
+      try {
+        rec.abort();
+      } catch {
+        // Ignore if already idle.
+      }
+    }
+    if (state !== "idle") {
+      emitState("idle");
+    }
+  }
+
+  function toggle(existingText = "") {
+    if (state === "starting" || state === "listening") {
       stop();
+    } else if (state === "stopping") {
+      // Wait for browser onend transition rather than colliding on mobile.
+      return;
     } else {
-      start();
+      start(existingText);
     }
   }
 
   return {
     supported,
-    isListening: () => isListening,
+    isListening: () => state === "starting" || state === "listening",
+    getState: () => state,
     start,
     stop,
     cancel,

@@ -17,8 +17,8 @@ import {
   sendContactMessage,
   setStoredApiKey,
   setStoredModel,
-} from "./api.js?v=20261231";
-import { createCaptureController } from "./capture.js?v=20261231";
+} from "./api.js?v=20261234";
+import { createCaptureController } from "./capture.js?v=20261234";
 import {
   deleteCurrentUserAccount,
   deleteHistoryItem,
@@ -35,15 +35,15 @@ import {
   signOutUser,
   signUpWithEmail,
   updateHistorySentences,
-} from "./firebase_service.js?v=20261231";
+} from "./firebase_service.js?v=20261234";
 import {
   createSpeechRecognizer,
   isAiSpeaking,
   onSpeechStop,
   speakTaiwanMandarin,
   stopSpeaking,
-} from "./speech.js?v=20261231";
-import { createDisplayController } from "./toggles.js?v=20261231";
+} from "./speech.js?v=20261234";
+import { createDisplayController } from "./toggles.js?v=20261234";
 
 const VOICE_PREVIEW_TEXT = "哈囉！你好，我是你的台灣華語練習夥伴，今天想聊什麼呢？";
 const FAREWELL_MESSAGE = {
@@ -150,34 +150,106 @@ function updateSpeakingStageHint() {
   }
 }
 
-// ---------------- Speech Recognition ----------------
+// ---------------- Speech Recognition (Mobile & Desktop Reliable) ----------------
+function setTranscriptBar({ visible, mode = "listening", statusLabel = "", text = "", showClear = false }) {
+  const bar = document.getElementById("interimTranscript");
+  const statusEl = document.getElementById("interimStatusLabel");
+  const txtEl = document.getElementById("interimText");
+  const clearBtn = document.getElementById("clearTranscriptBtn");
+  const sendBtn = document.getElementById("sendChatBtn");
+
+  if (!bar) return;
+  bar.classList.toggle("hidden", !visible);
+  bar.classList.toggle("ready", mode === "ready");
+  if (statusEl && statusLabel) statusEl.textContent = statusLabel;
+  if (txtEl) txtEl.textContent = text;
+  clearBtn?.classList.toggle("hidden", !showClear);
+  sendBtn?.classList.toggle("send-ready", visible && mode === "ready");
+}
+
+function updateMicButtonUI(recState) {
+  const micBtn = document.getElementById("micBtn");
+  const micLabel = document.getElementById("micBtnLabel");
+  if (!micBtn) return;
+
+  const isActive = recState === "starting" || recState === "listening";
+  const isStopping = recState === "stopping";
+  micBtn.classList.toggle("recording", isActive);
+  micBtn.classList.toggle("stopping", isStopping);
+
+  if (recState === "listening") {
+    micBtn.setAttribute("aria-label", "Stop recording");
+    if (micLabel) micLabel.textContent = "Stop";
+  } else if (recState === "starting") {
+    micBtn.setAttribute("aria-label", "Starting microphone");
+    if (micLabel) micLabel.textContent = "…";
+  } else if (recState === "stopping") {
+    micBtn.setAttribute("aria-label", "Finishing transcript");
+    if (micLabel) micLabel.textContent = "…";
+  } else {
+    micBtn.setAttribute("aria-label", "Speak using microphone");
+    if (micLabel) micLabel.textContent = "Mic";
+  }
+}
+
 const recognizer = createSpeechRecognizer({
   onInterim: (text) => {
-    const bar = document.getElementById("interimTranscript");
-    const txt = document.getElementById("interimText");
-    bar.classList.remove("hidden");
-    txt.textContent = text || "Listening in Taiwan Mandarin…";
-  },
-  onFinal: (text) => {
-    document.getElementById("interimTranscript").classList.add("hidden");
     const input = document.getElementById("chatInput");
-    input.value = text;
-    handleSendChat(text);
+    if (input && text) {
+      input.value = text;
+    }
+    setTranscriptBar({
+      visible: true,
+      mode: "listening",
+      statusLabel: "Listening… tap Stop when finished",
+      text: text || "Speak in Taiwan Mandarin…",
+      showClear: false,
+    });
   },
-  onError: (msg) => {
-    document.getElementById("interimTranscript").classList.add("hidden");
+  onPaused: (text, hadNewSpeech) => {
+    const input = document.getElementById("chatInput");
+    const finalValue = (text || input?.value || "").trim();
+    if (input && finalValue) {
+      input.value = finalValue;
+    }
+    if (finalValue) {
+      setTranscriptBar({
+        visible: true,
+        mode: "ready",
+        statusLabel: hadNewSpeech ? "Paused · Ready to send" : "Ready to send",
+        text: "Review or edit your message above, then tap Send (or tap Mic to keep adding).",
+        showClear: true,
+      });
+    } else {
+      setTranscriptBar({ visible: false });
+    }
+  },
+  onError: (msg, preservedText) => {
+    const input = document.getElementById("chatInput");
+    if (input && preservedText) {
+      input.value = preservedText;
+    }
     showToast(msg, "error");
   },
-  onStateChange: (listening) => {
-    const micBtn = document.getElementById("micBtn");
-    const bar = document.getElementById("interimTranscript");
-    micBtn.classList.toggle("recording", listening);
-    micBtn.setAttribute("aria-label", listening ? "Stop listening" : "Speak using microphone");
-    if (listening) {
-      bar.classList.remove("hidden");
-      document.getElementById("interimText").textContent = "Listening in Taiwan Mandarin…";
-    } else {
-      bar.classList.add("hidden");
+  onStateChange: (_listening, recState) => {
+    updateMicButtonUI(recState);
+    if (recState === "starting" || recState === "listening") {
+      const current = document.getElementById("chatInput")?.value.trim() || "";
+      setTranscriptBar({
+        visible: true,
+        mode: "listening",
+        statusLabel: recState === "starting" ? "Opening microphone…" : "Listening… tap Stop when finished",
+        text: current || "Speak in Taiwan Mandarin…",
+        showClear: false,
+      });
+    } else if (recState === "stopping") {
+      setTranscriptBar({
+        visible: true,
+        mode: "listening",
+        statusLabel: "Finishing transcript…",
+        text: document.getElementById("chatInput")?.value.trim() || "Saving what you said…",
+        showClear: false,
+      });
     }
   },
 });
@@ -375,9 +447,9 @@ function finalizeIdleState() {
   const micBtn = document.getElementById("micBtn");
   if (micBtn) {
     micBtn.disabled = false;
-    micBtn.classList.remove("recording");
+    updateMicButtonUI("idle");
   }
-  document.getElementById("interimTranscript")?.classList.add("hidden");
+  setTranscriptBar({ visible: false });
   resetEndButtonLabel();
 }
 
@@ -751,6 +823,12 @@ async function handleSendChat(overrideText = null) {
   const input = document.getElementById("chatInput");
   const text = (overrideText !== null ? overrideText : input.value).trim();
   if (!text) return;
+
+  // If the user taps Send while the mic is still listening, cancel the turn without discarding their text.
+  if (recognizer.isListening()) {
+    recognizer.cancel();
+  }
+  setTranscriptBar({ visible: false });
 
   input.value = "";
   const userMsg = {
@@ -1289,17 +1367,42 @@ async function handlePreviewVoice() {
   }
 }
 
-// ---------------- In-App Contact Owner Modal (Update #4) ----------------
+// ---------------- In-App Contact Owner Modal (Login Required) ----------------
+function syncContactModalAuthState() {
+  const user = getCurrentUser();
+  const isSignedIn = Boolean(user);
+  const loginBanner = document.getElementById("contactLoginRequiredBanner");
+  const emailInput = document.getElementById("contactEmailInput");
+  const subjectInput = document.getElementById("contactSubjectInput");
+  const msgInput = document.getElementById("contactMessageInput");
+  const sendBtn = document.getElementById("sendContactBtn");
+  const googleBtn = document.getElementById("contactGoogleSignInBtn");
+
+  loginBanner?.classList.toggle("hidden", isSignedIn);
+  if (googleBtn) {
+    googleBtn.classList.toggle("hidden", !isFirebaseConfigured());
+    googleBtn.disabled = !isFirebaseConfigured();
+  }
+  if (subjectInput) subjectInput.disabled = !isSignedIn;
+  if (emailInput) {
+    emailInput.disabled = !isSignedIn;
+    if (isSignedIn && user.email && !emailInput.value) {
+      emailInput.value = user.email;
+    }
+  }
+  if (msgInput) msgInput.disabled = !isSignedIn;
+  if (sendBtn) {
+    sendBtn.disabled = !isSignedIn;
+    sendBtn.textContent = isSignedIn ? "Send Message" : "Sign In to Send";
+  }
+}
+
 function openContactModal() {
   const modal = document.getElementById("contactModal");
-  const emailInput = document.getElementById("contactEmailInput");
   const feedback = document.getElementById("contactFeedback");
   const notCfg = document.getElementById("contactNotConfiguredBanner");
-  const user = getCurrentUser();
 
-  if (emailInput && user?.email && !emailInput.value) {
-    emailInput.value = user.email;
-  }
+  syncContactModalAuthState();
   if (feedback) {
     feedback.className = "contact-feedback hidden";
     feedback.textContent = "";
@@ -1307,7 +1410,9 @@ function openContactModal() {
   const emailEnabled = Boolean(state.config?.contact_email_enabled);
   notCfg?.classList.toggle("hidden", emailEnabled);
   modal?.classList.remove("hidden");
-  document.getElementById("contactMessageInput")?.focus();
+  if (getCurrentUser()) {
+    document.getElementById("contactMessageInput")?.focus();
+  }
 }
 
 function closeContactModal() {
@@ -1328,6 +1433,13 @@ async function handleContactSubmit(event) {
     feedback.textContent = text;
   };
 
+  const user = getCurrentUser();
+  if (!user) {
+    syncContactModalAuthState();
+    showFeedback("Please sign in first to send a message to the owner.", "error");
+    return;
+  }
+
   if (message.length < 5) {
     showFeedback("Please type a brief message (at least 5 characters) before sending.", "error");
     return;
@@ -1336,21 +1448,31 @@ async function handleContactSubmit(event) {
   sendBtn.disabled = true;
   sendBtn.textContent = "Sending…";
   try {
-    const user = getCurrentUser();
+    const idToken = await getIdToken();
+    if (!idToken) {
+      syncContactModalAuthState();
+      showFeedback("Your sign-in session expired. Please sign in again to send your message.", "error");
+      return;
+    }
     const res = await sendContactMessage({
       subject,
       message,
       senderEmail,
       senderName: user?.displayName || "",
+      idToken,
     });
     showFeedback(res.message || "Your message has been sent! Thank you.", "success");
     document.getElementById("contactMessageInput").value = "";
     showToast("Message sent to the TaiTalk owner!", "success");
   } catch (err) {
+    if (err?.status === 401) {
+      syncContactModalAuthState();
+    }
     showFeedback(err.message || "Could not send message right now. Please try again later.", "error");
   } finally {
-    sendBtn.disabled = false;
-    sendBtn.textContent = "Send Message";
+    const stillSignedIn = Boolean(getCurrentUser());
+    sendBtn.disabled = !stillSignedIn;
+    sendBtn.textContent = stillSignedIn ? "Send Message" : "Sign In to Send";
   }
 }
 
@@ -1905,6 +2027,29 @@ function bindGlobalEvents() {
     if (e.target.id === "contactModal") closeContactModal();
   });
   document.getElementById("contactForm")?.addEventListener("submit", handleContactSubmit);
+  document.getElementById("contactSignInBtn")?.addEventListener("click", () => {
+    closeContactModal();
+    openAuthPage("signin");
+  });
+  document.getElementById("contactGoogleSignInBtn")?.addEventListener("click", async () => {
+    const feedback = document.getElementById("contactFeedback");
+    try {
+      await signInWithGoogle();
+      await refreshConfigForUser();
+      syncContactModalAuthState();
+      if (feedback) {
+        feedback.className = "contact-feedback success";
+        feedback.textContent = "Signed in! You can now send your message to the owner.";
+      }
+      showToast("Signed in with Google!", "success");
+      document.getElementById("contactMessageInput")?.focus();
+    } catch (err) {
+      if (feedback) {
+        feedback.className = "contact-feedback error";
+        feedback.textContent = err?.message || "Google Sign-In failed.";
+      }
+    }
+  });
 
   // Delete Account modal (Update #1)
   document.getElementById("openDeleteAccountBtn")?.addEventListener("click", openDeleteAccountModal);
@@ -1999,12 +2144,26 @@ function bindGlobalEvents() {
     else showHomeView({ updateUrl: false });
   });
 
-  document.getElementById("micBtn").addEventListener("click", () => recognizer.toggle());
+  document.getElementById("micBtn").addEventListener("click", () => {
+    recognizer.toggle(document.getElementById("chatInput")?.value || "");
+  });
+  document.getElementById("clearTranscriptBtn")?.addEventListener("click", () => {
+    if (recognizer.isListening()) recognizer.cancel();
+    const input = document.getElementById("chatInput");
+    if (input) input.value = "";
+    setTranscriptBar({ visible: false });
+    input?.focus();
+  });
   document.getElementById("sendChatBtn").addEventListener("click", () => handleSendChat());
   document.getElementById("chatInput").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       handleSendChat();
+    }
+  });
+  document.getElementById("chatInput").addEventListener("input", (e) => {
+    if (!e.target.value.trim() && !recognizer.isListening()) {
+      setTranscriptBar({ visible: false });
     }
   });
   document.getElementById("resetChatBtn").addEventListener("click", () => {
@@ -2057,7 +2216,7 @@ function bindGlobalEvents() {
 
     if (e.key.toLowerCase() === "m") {
       e.preventDefault();
-      recognizer.toggle();
+      recognizer.toggle(document.getElementById("chatInput")?.value || "");
     } else if (e.code === "Space" && state.lastAiText) {
       e.preventDefault();
       speakTaiwanMandarin({
@@ -2086,6 +2245,9 @@ async function init() {
 
   onAuthChange(async (user) => {
     syncAuthUI(user);
+    if (!document.getElementById("contactModal")?.classList.contains("hidden")) {
+      syncContactModalAuthState();
+    }
     try {
       await refreshConfigForUser();
     } catch {

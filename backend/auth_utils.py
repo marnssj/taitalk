@@ -63,6 +63,17 @@ def check_is_owner(authorization: str | None) -> bool:
     return is_owner_claims(verify_firebase_user(authorization))
 
 
+def require_authenticated_user(authorization: str | None) -> Dict[str, Any]:
+    """Require a valid signed-in Firebase ID token (raises 401 Unauthorized)."""
+    claims = verify_firebase_user(authorization)
+    if not claims:
+        raise HTTPException(
+            status_code=401,
+            detail="Please sign in first to send a message to the owner.",
+        )
+    return claims
+
+
 def require_owner(authorization: str | None) -> Dict[str, Any]:
     """Enforce owner-only access on protected API endpoints (raises 403 Forbidden)."""
     claims = verify_firebase_user(authorization)

@@ -10,14 +10,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .auth_utils import check_is_owner, require_owner
+from .auth_utils import check_is_owner, require_authenticated_user, require_owner
 from .config import (
     AVAILABLE_GEMINI_MODELS,
     MAX_UPLOAD_MB,
     STATIC_DIR,
     TAIWAN_VOICES,
+    get_email_config,
     get_firebase_public_config,
-    get_smtp_config,
     get_support_email,
     mask_key,
     resolve_gemini_key,
@@ -119,7 +119,8 @@ def get_config(
         "has_gemini_key": bool(effective_key),
         "is_owner": is_owner,
         "support_email": get_support_email(),
-        "contact_email_enabled": get_smtp_config()["enabled"],
+        "contact_email_enabled": get_email_config()["enabled"],
+        "contact_email_provider": get_email_config()["provider"],
         "voices": TAIWAN_VOICES,
         "samples": list_samples(),
         "max_upload_mb": MAX_UPLOAD_MB,
@@ -374,9 +375,18 @@ def chat_turn(
 
 
 @app.post("/api/contact")
-def contact_owner(payload: ContactPayload) -> Dict[str, Any]:
-    """Send an in-app Contact Owner / Report Issue message to the configured owner email."""
-    sender_email = (payload.sender_email or "").strip()
+def contact_owner(
+    payload: ContactPayload,
+    authorization: str | None = Header(default=None),
+) -> Dict[str, Any]:
+    """Send an in-app Contact Owner / Report Issue message (requires Firebase login)."""
+    claims = require_authenticated_user(authorization)
+
+    verified_email = str(claims.get("email") or "").strip()
+    verified_name = str(claims.get("name") or "").strip()
+    sender_email = (payload.sender_email or "").strip() or verified_email
+    sender_name = (payload.sender_name or "").strip() or verified_name
+
     if sender_email and "@" not in sender_email:
         raise HTTPException(status_code=400, detail="Please enter a valid email address or leave it blank.")
 
@@ -385,19 +395,22 @@ def contact_owner(payload: ContactPayload) -> Dict[str, Any]:
             message=payload.message,
             subject=payload.subject,
             sender_email=sender_email or None,
-            sender_name=payload.sender_name,
+            sender_name=sender_name or None,
         )
         return {
             "sent": True,
             "message": "Your message has been sent! Thank you for helping improve TaiTalk.",
             "sent_to": info["sent_to"],
+            "provider": info.get("provider"),
         }
     except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        msg = str(exc)
+        status = 503 if "not configured" in msg.lower() else 502
+        raise HTTPException(status_code=status, detail=msg) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Could not send email right now ({exc}). Please double-check SMTP credentials or try again later.",
+            detail=f"Could not send email right now ({exc}). Please try again later.",
         ) from exc
 
 

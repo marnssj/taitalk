@@ -161,24 +161,79 @@ def get_support_email() -> str:
     return get_admin_email() or DEFAULT_SUPPORT_EMAIL
 
 
-def get_smtp_config() -> Dict[str, Any]:
-    """Return SMTP credentials read dynamically from .env for Contact Owner auto-send."""
+def get_email_config() -> Dict[str, Any]:
+    """Return email delivery config read dynamically from .env.
+
+    Prefers HTTPS email APIs (Resend or Brevo) so outbound email works reliably on
+    platforms like Render's free tier where outbound SMTP ports are blocked.
+    Falls back to SMTP (forced IPv4) for local development.
+    """
     reload_env_if_changed()
+    resend_key = _clean_env_val("RESEND_API_KEY")
+    resend_from = _clean_env_val("RESEND_FROM_EMAIL") or "TaiTalk <onboarding@resend.dev>"
+
+    brevo_key = _clean_env_val("BREVO_API_KEY")
+    brevo_from = _clean_env_val("BREVO_SENDER_EMAIL")
+
     host = _clean_env_val("SMTP_HOST") or "smtp.gmail.com"
     port_raw = _clean_env_val("SMTP_PORT") or "587"
     try:
         port = int(port_raw)
     except ValueError:
         port = 587
-    email = _clean_env_val("SMTP_EMAIL")
-    password = _clean_env_val("SMTP_PASSWORD")
+    smtp_email = _clean_env_val("SMTP_EMAIL")
+    smtp_password = _clean_env_val("SMTP_PASSWORD")
+
+    recipient = get_support_email()
+    resend_enabled = bool(resend_key)
+    brevo_enabled = bool(brevo_key and (brevo_from or smtp_email or recipient))
+    smtp_enabled = bool(smtp_email and smtp_password)
+
+    if resend_enabled:
+        provider = "resend"
+    elif brevo_enabled:
+        provider = "brevo"
+    elif smtp_enabled:
+        provider = "smtp"
+    else:
+        provider = "none"
+
     return {
-        "enabled": bool(email and password),
-        "host": host,
-        "port": port,
-        "email": email,
-        "password": password,
-        "recipient": get_support_email(),
+        "enabled": resend_enabled or brevo_enabled or smtp_enabled,
+        "provider": provider,
+        "recipient": recipient,
+        "resend": {
+            "enabled": resend_enabled,
+            "api_key": resend_key,
+            "from_email": resend_from,
+        },
+        "brevo": {
+            "enabled": brevo_enabled,
+            "api_key": brevo_key,
+            "from_email": brevo_from or smtp_email or recipient,
+        },
+        "smtp": {
+            "enabled": smtp_enabled,
+            "host": host,
+            "port": port,
+            "email": smtp_email,
+            "password": smtp_password,
+        },
+    }
+
+
+def get_smtp_config() -> Dict[str, Any]:
+    """Backwards-compatible SMTP config view."""
+    cfg = get_email_config()
+    smtp = cfg["smtp"]
+    return {
+        "enabled": cfg["enabled"],
+        "provider": cfg["provider"],
+        "host": smtp["host"],
+        "port": smtp["port"],
+        "email": smtp["email"],
+        "password": smtp["password"],
+        "recipient": cfg["recipient"],
     }
 
 

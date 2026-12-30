@@ -1106,14 +1106,60 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 .interim-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 7px 12px;
-  border-radius: 10px;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
   background: var(--persimmon-soft);
+  border: 1px solid rgba(217, 98, 54, 0.25);
   color: #8c3718;
-  font-size: 0.84rem;
+  font-size: 0.83rem;
+  line-height: 1.35;
+}
+
+.interim-bar.ready {
+  background: var(--jade-soft);
+  border-color: rgba(15, 107, 110, 0.28);
+  color: var(--jade);
+}
+
+.interim-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.interim-copy strong {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.interim-copy span {
+  font-size: 0.82rem;
   font-weight: 500;
+  word-break: break-word;
+}
+
+.interim-clear-btn {
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.85;
+  transition: opacity 0.14s, background 0.14s;
+}
+
+.interim-clear-btn:hover {
+  opacity: 1;
+  background: rgba(15, 107, 110, 0.1);
 }
 
 .rec-dot {
@@ -1121,7 +1167,13 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   height: 9px;
   border-radius: 50%;
   background: var(--persimmon);
+  flex-shrink: 0;
   animation: pulse 1.1s ease-in-out infinite;
+}
+
+.interim-bar.ready .rec-dot {
+  background: var(--jade);
+  animation: none;
 }
 
 @keyframes pulse {
@@ -1136,18 +1188,27 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
 }
 
 .mic-btn {
-  width: 44px;
   height: 44px;
-  border-radius: 50%;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--jade-soft);
   color: var(--jade);
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   cursor: pointer;
   flex-shrink: 0;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 600;
   transition: all 0.15s;
+}
+
+.mic-btn-label {
+  display: none;
 }
 
 .mic-btn:hover { background: var(--jade); color: #fff; border-color: var(--jade); }
@@ -1157,6 +1218,17 @@ select:focus, input[type="text"]:focus, input[type="password"]:focus, input[type
   border-color: var(--persimmon);
   box-shadow: 0 0 0 5px rgba(217, 98, 54, 0.25);
   animation: pulse-ring 1.2s ease-in-out infinite;
+}
+.mic-btn.recording .mic-btn-label {
+  display: inline;
+}
+.mic-btn.stopping {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.btn.send-ready {
+  box-shadow: 0 0 0 3px rgba(15, 107, 110, 0.28);
 }
 
 @keyframes pulse-ring {
@@ -2036,6 +2108,42 @@ button.footer-contact-link {
   max-width: 500px;
 }
 
+.contact-login-banner {
+  background: var(--jade-soft);
+  border: 1px solid rgba(15, 107, 110, 0.26);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.contact-login-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--jade);
+}
+
+.contact-login-desc {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.contact-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.contact-login-actions .btn {
+  flex: 1 1 150px;
+  justify-content: center;
+}
+
 .modal-body {
   max-height: calc(100vh - 180px);
   overflow-y: auto;
@@ -2217,10 +2325,11 @@ button.footer-contact-link {
 
   .chat-composer { padding: 10px 12px 12px; }
   .composer-row { flex-wrap: wrap; gap: 8px; }
-  .chat-input { flex: 1 1 calc(100% - 54px); order: 2; padding: 10px 14px; }
-  .mic-btn { order: 1; width: 46px; height: 46px; }
-  #sendChatBtn { order: 3; flex: 1; }
-  .end-stop-btn { order: 4; flex: 0 0 auto; }
+  .chat-input { flex: 1 1 100%; width: 100%; min-width: 0; order: 1; padding: 11px 14px; }
+  .mic-btn { order: 2; flex: 0 0 auto; height: 46px; min-width: 88px; padding: 0 14px; }
+  .mic-btn-label { display: inline; }
+  #sendChatBtn { order: 3; flex: 1 1 auto; min-height: 46px; min-width: 96px; }
+  .end-stop-btn { order: 4; flex: 0 0 auto; min-height: 46px; }
   .composer-hint { display: none; }
 
   .generate-controls { flex-direction: column; align-items: stretch; }
