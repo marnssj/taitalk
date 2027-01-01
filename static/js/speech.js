@@ -1,17 +1,27 @@
 /**
- * Taiwan Mandarin speech synthesis (progressive edge-tts streaming, in-memory cache,
- * mobile-safe unlocked Audio element reuse, browser fallback)
- * and Web Speech API microphone recognition (zh-TW).
+ * Taiwan Mandarin speech synthesis (Web Audio API primary with <audio> and browser fallbacks,
+ * in-memory ArrayBuffer LRU cache, iOS audio-session settle safeguards)
+ * and cross-platform Web Speech API microphone recognition (zh-TW).
  */
 
-import { buildTtsStreamUrl, fetchTtsAudio } from "./api.js?v=20261236";
+import { buildTtsStreamUrl, fetchTtsAudio } from "./api.js?v=20261237";
 
 const CLIENT_TTS_CACHE_MAX = 80;
+const IOS_TTS_SETTLE_MS = 280;
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
-// Single reusable Audio element unlocked on the user's first tap so iOS Safari / Android Chrome
-// allow asynchronous AI reply playback immediately without autoplay stalls.
+// Accurate iOS detection (excludes Android and Windows desktop/tablets).
+export const isIOS =
+  typeof navigator !== "undefined" &&
+  (/iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
+
+// Shared Web Audio API context (primary TTS path — avoids iOS Safari/Chrome HTMLAudio mic locking).
+let audioCtx = null;
+let activeBufferSource = null;
+
+// Single reusable <audio> element kept strictly as fallback when Web Audio API fails or is unavailable.
 let sharedAudio = null;
 let sharedAudioUnlocked = false;
 let currentTtsAbort = null;
@@ -20,10 +30,26 @@ let speakingActive = false;
 let speakingToken = 0;
 let stopListeners = new Set();
 
-// Client-side LRU cache of object URLs keyed by voice|speed|preferFast|text.
+// iOS-only settle cooldown after TTS ends so WebKit releases the audio session before mic capture.
+let iosMicSettleUntil = 0;
+
+// Client-side LRU cache storing { url, arrayBuffer, engine, cache } keyed by voice|speed|preferFast|text.
 const clientAudioCache = new Map();
 // Deduplicate concurrent fetches for the exact same phrase.
 const inflightAudioMap = new Map();
+
+function getOrCreateAudioContext() {
+  if (audioCtx) return audioCtx;
+  if (typeof window === "undefined") return null;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  try {
+    audioCtx = new Ctx();
+  } catch {
+    audioCtx = null;
+  }
+  return audioCtx;
+}
 
 function getOrCreateSharedAudio() {
   if (!sharedAudio && typeof Audio !== "undefined") {
@@ -35,16 +61,56 @@ function getOrCreateSharedAudio() {
   return sharedAudio;
 }
 
-/**
- * Unlock audio playback inside a user gesture (Send, Mic, Listen, Preview).
- * Safe and lightweight on both desktop and mobile browsers.
- */
-export function unlockAudioPlayback() {
-  const audio = getOrCreateSharedAudio();
-  if (!audio || sharedAudioUnlocked) return;
+function markIosTtsSettling() {
+  if (isIOS) {
+    iosMicSettleUntil = Math.max(iosMicSettleUntil, Date.now() + IOS_TTS_SETTLE_MS);
+  }
+}
+
+function playSilentBufferToPrime(ctx) {
   try {
-    // Only prime if nothing is currently speaking.
-    if (speakingActive) return;
+    const buffer = ctx.createBuffer(1, 1, 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.onended = () => {
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+    };
+    source.start(0);
+  } catch {
+    // Ignore priming failures on restricted contexts.
+  }
+}
+
+/**
+ * Unlock/resume the shared AudioContext (and fallback <audio> element on non-iOS)
+ * inside a user gesture so async AI replies play immediately on iOS, Android, and Windows.
+ */
+export async function unlockAudioPlayback() {
+  const ctx = getOrCreateAudioContext();
+  if (ctx) {
+    try {
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      if (!sharedAudioUnlocked && ctx.state === "running") {
+        playSilentBufferToPrime(ctx);
+        sharedAudioUnlocked = true;
+      }
+    } catch {
+      // Non-fatal; fallback path handles restricted playback.
+    }
+  }
+
+  // Keep fallback <audio> primed on Android/Windows; skip on iOS to avoid contending with SpeechRecognition.
+  if (isIOS || sharedAudioUnlocked) return;
+  const audio = getOrCreateSharedAudio();
+  if (!audio || speakingActive) return;
+  try {
     audio.muted = true;
     audio.src = SILENT_WAV_DATA_URI;
     const p = audio.play();
@@ -108,23 +174,22 @@ function putCachedClientAudio(key, entry) {
   }
 }
 
-function fetchAndCacheTts(text, voice, speed, preferFast, signal) {
+async function fetchAndCacheTts(text, voice, speed, preferFast, signal) {
   const key = makeClientCacheKey(text, voice, speed, preferFast);
   const cached = getCachedClientAudio(key);
   if (cached) {
-    return Promise.resolve({ ...cached, fromClientCache: true });
+    return { ...cached, fromClientCache: true };
   }
-  // Also allow "full" mode to reuse a previously fetched "fast" entry? Keep separate so explicit
-  // Gemini voice previews stay faithful, while repeated chat/preload calls hit the exact same key.
   const inflight = inflightAudioMap.get(key);
   if (inflight) {
     return inflight;
   }
 
   const req = fetchTtsAudio({ text, voice, speed, signal, preferFast })
-    .then(({ blob, engine, cache }) => {
-      const url = URL.createObjectURL(blob);
-      const entry = { url, engine, cache };
+    .then(async ({ blob, engine, cache }) => {
+      const arrayBuffer = typeof blob.arrayBuffer === "function" ? await blob.arrayBuffer() : null;
+      const url = typeof URL !== "undefined" && URL.createObjectURL ? URL.createObjectURL(blob) : "";
+      const entry = { url, arrayBuffer, engine, cache };
       putCachedClientAudio(key, entry);
       return entry;
     })
@@ -134,6 +199,25 @@ function fetchAndCacheTts(text, voice, speed, preferFast, signal) {
 
   inflightAudioMap.set(key, req);
   return req;
+}
+
+/**
+ * Convert a Blob, ArrayBuffer, URL string, or base64 data URI into a fresh ArrayBuffer.
+ */
+async function resolveAudioArrayBuffer(source, signal) {
+  if (!source) return null;
+  if (source instanceof ArrayBuffer) {
+    return source.slice(0);
+  }
+  if (typeof Blob !== "undefined" && source instanceof Blob) {
+    return source.arrayBuffer();
+  }
+  if (typeof source === "string") {
+    const res = await fetch(source, { signal });
+    if (!res.ok) throw new Error(`Audio fetch failed (${res.status})`);
+    return res.arrayBuffer();
+  }
+  return null;
 }
 
 /**
@@ -173,6 +257,13 @@ function setStageLabel(text) {
   }
 }
 
+function ensureMicButtonEnabled() {
+  const micBtn = document.getElementById("micBtn");
+  if (micBtn) {
+    micBtn.disabled = false;
+  }
+}
+
 function setSpeakingControlsState(active, label = "Stop Speaking") {
   speakingActive = Boolean(active);
   const toolbarStop = document.getElementById("toolbarStopSpeakingBtn");
@@ -183,11 +274,8 @@ function setSpeakingControlsState(active, label = "Stop Speaking") {
     const span = toolbarStop.querySelector("span");
     if (span) span.textContent = label;
   }
-  // Always keep the microphone enabled and ready for the next turn.
-  const micBtn = document.getElementById("micBtn");
-  if (micBtn) {
-    micBtn.disabled = false;
-  }
+  // Always keep the microphone enabled and ready for the next turn on all platforms.
+  ensureMicButtonEnabled();
   const endBtn = document.getElementById("endStopBtn");
   if (endBtn) {
     endBtn.classList.toggle("is-active", speakingActive);
@@ -219,7 +307,25 @@ export function setActiveHighlightEl(el) {
   }
 }
 
+function cleanupBufferSource() {
+  if (!activeBufferSource) return;
+  const src = activeBufferSource;
+  activeBufferSource = null;
+  try {
+    src.onended = null;
+    src.stop(0);
+  } catch {
+    // Ignore if already stopped or never started.
+  }
+  try {
+    src.disconnect();
+  } catch {
+    // Ignore disconnect errors.
+  }
+}
+
 export function stopSpeaking() {
+  const wasSpeaking = speakingActive || Boolean(activeBufferSource);
   // Bump token so any in-flight async TTS/fallback resolves as stale and stays silent.
   speakingToken += 1;
 
@@ -227,6 +333,7 @@ export function stopSpeaking() {
     currentTtsAbort.abort();
     currentTtsAbort = null;
   }
+  cleanupBufferSource();
   if (sharedAudio) {
     try {
       sharedAudio.onplaying = null;
@@ -241,6 +348,9 @@ export function stopSpeaking() {
   }
   if ("speechSynthesis" in window) {
     window.speechSynthesis.cancel();
+  }
+  if (wasSpeaking) {
+    markIosTtsSettling();
   }
   clearSpeakingVisuals();
   notifyStopListeners();
@@ -264,15 +374,81 @@ function speakWithBrowserFallback(text, speed, token, onEnd) {
   if (twVoice) utter.voice = twVoice;
 
   utter.onend = () => {
+    markIosTtsSettling();
+    ensureMicButtonEnabled();
     if (token === speakingToken) onEnd?.();
   };
   utter.onerror = () => {
+    markIosTtsSettling();
+    ensureMicButtonEnabled();
     if (token === speakingToken) onEnd?.();
   };
   window.speechSynthesis.speak(utter);
   return true;
 }
 
+/**
+ * Primary TTS playback path via the shared Web Audio API AudioContext.
+ * Copies the ArrayBuffer before decoding so cached buffers remain reusable.
+ */
+async function playViaWebAudio(sourceData, token, engineLabel, onStatus, signal) {
+  const ctx = getOrCreateAudioContext();
+  if (!ctx || token !== speakingToken) {
+    throw new Error("Web Audio API unavailable");
+  }
+
+  try {
+    if (ctx.state === "suspended") {
+      await ctx.resume();
+    }
+    if (token !== speakingToken) return;
+
+    const rawBuffer = await resolveAudioArrayBuffer(sourceData, signal);
+    if (!rawBuffer || rawBuffer.byteLength === 0 || token !== speakingToken) {
+      throw new Error("Empty audio buffer");
+    }
+
+    // Always decode a copy because decodeAudioData detaches its input ArrayBuffer.
+    const decoded = await ctx.decodeAudioData(rawBuffer.slice(0));
+    if (token !== speakingToken) return;
+
+    cleanupBufferSource();
+    const source = ctx.createBufferSource();
+    source.buffer = decoded;
+    source.connect(ctx.destination);
+    activeBufferSource = source;
+
+    source.onended = () => {
+      try {
+        source.disconnect();
+      } catch {
+        // Ignore disconnect errors.
+      }
+      if (activeBufferSource === source) {
+        activeBufferSource = null;
+      }
+      markIosTtsSettling();
+      ensureMicButtonEnabled();
+      if (token === speakingToken) {
+        stopSpeaking();
+        onStatus?.("ended", engineLabel);
+      }
+    };
+
+    source.start(0);
+    setStageLabel("Speaking Taiwan Mandarin…");
+    onStatus?.("playing", engineLabel);
+  } catch (err) {
+    cleanupBufferSource();
+    ensureMicButtonEnabled();
+    if (token === speakingToken) {
+      markIosTtsSettling();
+    }
+    throw err;
+  }
+}
+
+/** Fallback HTMLAudioElement playback when Web Audio API is unavailable or fails to decode. */
 function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
   return new Promise((resolve, reject) => {
     const audio = getOrCreateSharedAudio();
@@ -291,12 +467,11 @@ function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
     audio.muted = false;
     audio.onplaying = finishPlay;
     audio.onended = () => {
+      markIosTtsSettling();
+      ensureMicButtonEnabled();
       if (token === speakingToken) {
         stopSpeaking();
         onStatus?.("ended", engineLabel);
-      } else {
-        const micBtn = document.getElementById("micBtn");
-        if (micBtn) micBtn.disabled = false;
       }
       if (!settled) {
         settled = true;
@@ -304,8 +479,8 @@ function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
       }
     };
     audio.onerror = () => {
-      const micBtn = document.getElementById("micBtn");
-      if (micBtn) micBtn.disabled = false;
+      markIosTtsSettling();
+      ensureMicButtonEnabled();
       if (!settled) {
         settled = true;
         reject(new Error("Audio stream playback error"));
@@ -368,48 +543,74 @@ export async function speakTaiwanMandarin({
   const key = makeClientCacheKey(cleaned, voice, speed, preferFast);
   const cached = getCachedClientAudio(key);
 
-  // Instant playback when already cached or preloaded in memory.
-  if (cached?.url) {
-    try {
-      await playOnSharedAudio(cached.url, myToken, cached.engine, onStatus);
-      return;
-    } catch {
-      if (myToken !== speakingToken) return;
-      // Fall through to stream / browser fallback if cached blob failed.
-    }
-  }
-
-  // Low-latency progressive streaming path for AI replies (starts playing on first MP3 chunk).
-  if (preferFast) {
-    const streamUrl = buildTtsStreamUrl({ text: cleaned, voice, speed });
-    try {
-      await playOnSharedAudio(streamUrl, myToken, "edge-tts", onStatus);
-      return;
-    } catch (err) {
-      if (myToken !== speakingToken) {
-        onStatus?.("stopped");
+  // 1. Instant playback from cached ArrayBuffer via Web Audio API (fallback to cached URL).
+  if (cached?.arrayBuffer || cached?.url) {
+    if (cached.arrayBuffer) {
+      try {
+        await playViaWebAudio(cached.arrayBuffer, myToken, cached.engine, onStatus);
         return;
+      } catch {
+        if (myToken !== speakingToken) return;
       }
-      // Fall back to cached/buffered POST or browser speech synthesis.
+    }
+    if (cached.url) {
+      try {
+        await playOnSharedAudio(cached.url, myToken, cached.engine, onStatus);
+        return;
+      } catch {
+        if (myToken !== speakingToken) return;
+      }
     }
   }
 
+  // 2. Fetch TTS audio and play via shared Web Audio API AudioContext (works reliably on iOS, Android, Windows).
   currentTtsAbort = new AbortController();
   const signal = currentTtsAbort.signal;
 
   try {
     const entry = await fetchAndCacheTts(cleaned, voice, speed, preferFast, signal);
     if (myToken !== speakingToken) return;
-
     currentTtsAbort = null;
-    await playOnSharedAudio(entry.url, myToken, entry.engine, onStatus);
+
+    // Primary: Web Audio API decodeAudioData + AudioBufferSourceNode.
+    if (entry.arrayBuffer || entry.url) {
+      try {
+        await playViaWebAudio(entry.arrayBuffer || entry.url, myToken, entry.engine, onStatus, signal);
+        return;
+      } catch {
+        if (myToken !== speakingToken) return;
+      }
+    }
+
+    // Fallback: standard HTMLAudioElement.
+    if (entry.url) {
+      await playOnSharedAudio(entry.url, myToken, entry.engine, onStatus);
+      return;
+    }
+
+    throw new Error("No playable audio returned");
   } catch (err) {
     if (err?.name === "AbortError" || myToken !== speakingToken) {
       onStatus?.("stopped");
       return;
     }
     currentTtsAbort = null;
-    // Seamless offline fallback to browser SpeechSynthesis (zh-TW).
+
+    // Secondary fallback for fast replies: direct streaming <audio> element (non-iOS preferred).
+    if (preferFast && !isIOS) {
+      try {
+        const streamUrl = buildTtsStreamUrl({ text: cleaned, voice, speed });
+        await playOnSharedAudio(streamUrl, myToken, "edge-tts", onStatus);
+        return;
+      } catch {
+        if (myToken !== speakingToken) {
+          onStatus?.("stopped");
+          return;
+        }
+      }
+    }
+
+    // Final offline fallback: browser SpeechSynthesis (zh-TW).
     const started = speakWithBrowserFallback(cleaned, speed, myToken, () => {
       clearSpeakingVisuals();
       onStatus?.("ended", "browser");
@@ -420,6 +621,12 @@ export async function speakTaiwanMandarin({
     } else {
       setStageLabel("Speaking Taiwan Mandarin…");
       onStatus?.("playing", "browser");
+    }
+  } finally {
+    if (myToken === speakingToken && !activeBufferSource && !sharedAudio?.paused) {
+      ensureMicButtonEnabled();
+    } else if (myToken !== speakingToken) {
+      ensureMicButtonEnabled();
     }
   }
 }
@@ -465,6 +672,7 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
   let stopTimer = null;
   let startTimer = null;
   let retryTimer = null;
+  let hangTimer = null;
 
   function clearTimers() {
     if (stopTimer) {
@@ -479,6 +687,24 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
       clearTimeout(retryTimer);
       retryTimer = null;
     }
+    if (hangTimer) {
+      clearTimeout(hangTimer);
+      hangTimer = null;
+    }
+  }
+
+  function resetIosHangWatchdog(mySessionId) {
+    if (!isIOS) return;
+    if (hangTimer) clearTimeout(hangTimer);
+    // Recover gracefully if iOS WebKit hangs silently with no onresult/onerror/onend.
+    hangTimer = setTimeout(() => {
+      if (mySessionId === sessionId && state === "listening") {
+        if (!lastCombined && !finalBuffer) {
+          pendingError = "Microphone timed out. Please tap the mic and try again.";
+        }
+        finalizeTurn(mySessionId, { force: true });
+      }
+    }, 15000);
   }
 
   function detachAndDispose(rec, shouldAbort = false) {
@@ -557,10 +783,12 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
         startTimer = null;
       }
       emitState("listening");
+      resetIosHangWatchdog(mySessionId);
     };
 
     rec.onresult = (event) => {
       if (mySessionId !== sessionId || cancelled) return;
+      resetIosHangWatchdog(mySessionId);
 
       // Rebuild from index 0 every time so Android Chrome cumulative results never duplicate words.
       let fullFinal = "";
@@ -690,7 +918,17 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     pendingError = null;
 
     emitState("starting");
-    launchAttempt(mySessionId, true);
+    // On iOS only, honor the brief settle delay (~280ms) after TTS ends so WebKit finishes
+    // releasing its playback audio session before opening microphone capture.
+    const settleWait = isIOS ? Math.max(0, iosMicSettleUntil - Date.now()) : 0;
+    if (settleWait > 0) {
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        launchAttempt(mySessionId, true);
+      }, settleWait);
+    } else {
+      launchAttempt(mySessionId, true);
+    }
   }
 
   /** Stop recording gracefully while keeping any recognized transcript. */

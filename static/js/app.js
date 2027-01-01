@@ -17,8 +17,8 @@ import {
   sendContactMessage,
   setStoredApiKey,
   setStoredModel,
-} from "./api.js?v=20261236";
-import { createCaptureController } from "./capture.js?v=20261236";
+} from "./api.js?v=20261237";
+import { createCaptureController } from "./capture.js?v=20261237";
 import {
   deleteCurrentUserAccount,
   deleteHistoryItem,
@@ -36,7 +36,7 @@ import {
   signUpWithEmail,
   updateHistorySentences,
   waitForAuthReady,
-} from "./firebase_service.js?v=20261236";
+} from "./firebase_service.js?v=20261237";
 import {
   createSpeechRecognizer,
   isAiSpeaking,
@@ -46,8 +46,8 @@ import {
   speakTaiwanMandarin,
   stopSpeaking,
   unlockAudioPlayback,
-} from "./speech.js?v=20261236";
-import { createDisplayController } from "./toggles.js?v=20261236";
+} from "./speech.js?v=20261237";
+import { createDisplayController } from "./toggles.js?v=20261237";
 
 const VOICE_PREVIEW_TEXT = "哈囉！你好，我是你的台灣華語練習夥伴，今天想聊什麼呢？";
 const FAREWELL_MESSAGE = {
@@ -2279,6 +2279,12 @@ async function init() {
   display.bindEvents();
   capture.bindEvents();
   bindGlobalEvents();
+
+  // Unlock shared Web Audio context on the very first user tap anywhere so iOS/Android/Windows
+  // allow immediate async AI reply playback without interfering with subsequent mic turns.
+  const primeAudioOnce = () => unlockAudioPlayback();
+  document.addEventListener("pointerdown", primeAudioOnce, { once: true, passive: true });
+  document.addEventListener("touchstart", primeAudioOnce, { once: true, passive: true });
 
   // Ensure Preview Voice, End/Farewell, and mic button state stay in sync whenever stopSpeaking() runs.
   onSpeechStop(() => {
