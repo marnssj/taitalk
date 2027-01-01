@@ -4,7 +4,7 @@
  * and Web Speech API microphone recognition (zh-TW).
  */
 
-import { buildTtsStreamUrl, fetchTtsAudio } from "./api.js?v=20261235";
+import { buildTtsStreamUrl, fetchTtsAudio } from "./api.js?v=20261236";
 
 const CLIENT_TTS_CACHE_MAX = 80;
 const SILENT_WAV_DATA_URI =
@@ -183,8 +183,9 @@ function setSpeakingControlsState(active, label = "Stop Speaking") {
     const span = toolbarStop.querySelector("span");
     if (span) span.textContent = label;
   }
+  // Always keep the microphone enabled and ready for the next turn.
   const micBtn = document.getElementById("micBtn");
-  if (micBtn && !speakingActive) {
+  if (micBtn) {
     micBtn.disabled = false;
   }
   const endBtn = document.getElementById("endStopBtn");
@@ -293,6 +294,9 @@ function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
       if (token === speakingToken) {
         stopSpeaking();
         onStatus?.("ended", engineLabel);
+      } else {
+        const micBtn = document.getElementById("micBtn");
+        if (micBtn) micBtn.disabled = false;
       }
       if (!settled) {
         settled = true;
@@ -300,6 +304,8 @@ function playOnSharedAudio(srcUrl, token, engineLabel, onStatus) {
       }
     };
     audio.onerror = () => {
+      const micBtn = document.getElementById("micBtn");
+      if (micBtn) micBtn.disabled = false;
       if (!settled) {
         settled = true;
         reject(new Error("Audio stream playback error"));
@@ -435,12 +441,14 @@ function mergeTranscript(baseText, snippet) {
 /**
  * Create a mobile- and desktop-reliable toggle microphone recognizer locked to Taiwan Mandarin (zh-TW).
  *
- * Key Web Speech API safeguards:
- * - Creates a fresh SpeechRecognition instance per session to prevent Android/iOS InvalidStateError freezes.
+ * Key multi-turn & Web Speech API safeguards:
+ * - Creates a brand-new SpeechRecognition instance per turn (prevents stuck dead instances on iOS Safari / Android Chrome).
+ * - Detaches event handlers on old instances so delayed ghost `onend`/`onerror` events cannot corrupt the next turn.
+ * - Includes start/stop watchdog timers so the UI never freezes in "starting" or "stopping" if a mobile browser drops `onend`.
+ * - Catches `InvalidStateError` on `start()` by resetting/aborting and retrying once cleanly after a short delay.
+ * - Avoids disrupting audio sessions unnecessarily when TTS is already idle.
  * - Rebuilds transcripts across 0..event.results.length - 1 to avoid duplicate chunks on Android Chrome.
- * - Uses continuous=false and interimResults=true for reliable mobile turn endings.
- * - Keeps lastCombined fallback text when mobile browsers end without marking the last chunk isFinal.
- * - Never auto-sends or wipes captured text on onend/onerror; emits onPaused(text) so the user can review and tap Send.
+ * - Preserves `lastCombined` fallback text when mobile browsers end without marking the last chunk isFinal.
  */
 export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, onStateChange }) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -454,11 +462,85 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
   let lastCombined = "";
   let cancelled = false;
   let pendingError = null;
+  let stopTimer = null;
+  let startTimer = null;
+  let retryTimer = null;
+
+  function clearTimers() {
+    if (stopTimer) {
+      clearTimeout(stopTimer);
+      stopTimer = null;
+    }
+    if (startTimer) {
+      clearTimeout(startTimer);
+      startTimer = null;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function detachAndDispose(rec, shouldAbort = false) {
+    if (!rec) return;
+    try {
+      rec.onstart = null;
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+    } catch {
+      // Ignore handler cleanup errors.
+    }
+    if (shouldAbort) {
+      try {
+        rec.abort();
+      } catch {
+        // Ignore if already stopped or dead.
+      }
+    }
+  }
 
   function emitState(nextState) {
     state = nextState;
     const active = nextState === "starting" || nextState === "listening";
     onStateChange?.(active, nextState);
+  }
+
+  function finalizeTurn(mySessionId, { force = false } = {}) {
+    if (mySessionId !== sessionId) return;
+    clearTimers();
+    const prevRec = recognition;
+    recognition = null;
+    if (force && prevRec) {
+      detachAndDispose(prevRec, true);
+    } else if (prevRec) {
+      detachAndDispose(prevRec, false);
+    }
+
+    const capturedSession = (lastCombined || finalBuffer).trim();
+    const mergedText = cancelled ? "" : mergeTranscript(baseText, capturedSession);
+    const errToReport = cancelled ? null : pendingError;
+    const wasCancelled = cancelled;
+
+    cancelled = false;
+    pendingError = null;
+    finalBuffer = "";
+    lastCombined = "";
+    baseText = "";
+
+    emitState("idle");
+
+    if (errToReport) {
+      onError?.(errToReport, mergedText);
+    }
+    if (!wasCancelled) {
+      // Keep transcript ready in the input box for review/editing — never auto-send.
+      if (onPaused) {
+        onPaused(mergedText, Boolean(capturedSession));
+      } else if (mergedText && onFinal) {
+        onFinal(mergedText);
+      }
+    }
   }
 
   function createSessionRecognition(mySessionId) {
@@ -470,6 +552,10 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
 
     rec.onstart = () => {
       if (mySessionId !== sessionId) return;
+      if (startTimer) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
       emitState("listening");
     };
 
@@ -523,36 +609,54 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     };
 
     rec.onend = () => {
-      if (mySessionId !== sessionId) return;
+      finalizeTurn(mySessionId);
+    };
+
+    return rec;
+  }
+
+  function launchAttempt(mySessionId, allowRetry) {
+    if (mySessionId !== sessionId || cancelled) return;
+
+    const rec = createSessionRecognition(mySessionId);
+    recognition = rec;
+
+    // Watchdog: recover if a mobile browser silently swallows onstart/onerror/onend.
+    startTimer = setTimeout(() => {
+      if (mySessionId !== sessionId || state !== "starting") return;
+      pendingError = "Microphone took too long to open. Please tap the mic to try again.";
+      finalizeTurn(mySessionId, { force: true });
+    }, 3500);
+
+    try {
+      rec.start();
+    } catch (err) {
+      if (startTimer) {
+        clearTimeout(startTimer);
+        startTimer = null;
+      }
+      detachAndDispose(rec, true);
       recognition = null;
 
-      const capturedSession = (lastCombined || finalBuffer).trim();
-      const mergedText = cancelled ? "" : mergeTranscript(baseText, capturedSession);
-      const errToReport = cancelled ? null : pendingError;
-      const wasCancelled = cancelled;
+      const isBusy = err?.name === "InvalidStateError" || /already started|state/i.test(String(err?.message || ""));
+      if (allowRetry && isBusy) {
+        // Allow the OS/browser audio capture pipeline a brief moment to release the previous session.
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          launchAttempt(mySessionId, false);
+        }, 250);
+        return;
+      }
 
+      const preserved = baseText;
       cancelled = false;
       pendingError = null;
       finalBuffer = "";
       lastCombined = "";
       baseText = "";
-
       emitState("idle");
-
-      if (errToReport) {
-        onError?.(errToReport, mergedText);
-      }
-      if (!wasCancelled) {
-        // Keep transcript ready in the input box for review/editing — never auto-send.
-        if (onPaused) {
-          onPaused(mergedText, Boolean(capturedSession));
-        } else if (mergedText && onFinal) {
-          onFinal(mergedText);
-        }
-      }
-    };
-
-    return rec;
+      onError?.("Microphone is resetting. Please tap the mic again.", preserved);
+    }
   }
 
   function start(existingText = "") {
@@ -563,17 +667,19 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     if (state === "starting" || state === "listening") {
       return;
     }
-    // If browser is still finishing a stop transition, abort cleanly before starting fresh.
+
+    // Cleanly dispose any leftover instance or pending timers before beginning a new turn.
+    clearTimers();
     if (recognition) {
-      try {
-        recognition.abort();
-      } catch {
-        // Ignore stale instance errors.
-      }
+      detachAndDispose(recognition, true);
       recognition = null;
     }
 
-    stopSpeaking();
+    // Only interrupt TTS/speechSynthesis when actively playing to avoid needless audio-session resets.
+    const synthSpeaking = Boolean("speechSynthesis" in window && (window.speechSynthesis.speaking || window.speechSynthesis.pending));
+    if (speakingActive || synthSpeaking) {
+      stopSpeaking();
+    }
 
     sessionId += 1;
     const mySessionId = sessionId;
@@ -584,50 +690,61 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     pendingError = null;
 
     emitState("starting");
-    const rec = createSessionRecognition(mySessionId);
-    recognition = rec;
-
-    try {
-      rec.start();
-    } catch {
-      // One clean recovery attempt with a brand-new instance if browser reports busy state.
-      recognition = null;
-      emitState("idle");
-      onError?.("Microphone is resetting. Please tap the mic again.", baseText);
-    }
+    launchAttempt(mySessionId, true);
   }
 
   /** Stop recording gracefully while keeping any recognized transcript. */
   function stop() {
-    if (!recognition || state === "idle" || state === "stopping") return;
+    if (state === "idle" || state === "stopping") return;
+    const mySessionId = sessionId;
+    if (!recognition) {
+      finalizeTurn(mySessionId, { force: true });
+      return;
+    }
+
+    if (startTimer) {
+      clearTimeout(startTimer);
+      startTimer = null;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      finalizeTurn(mySessionId, { force: true });
+      return;
+    }
+
     emitState("stopping");
+
+    // Watchdog: mobile browsers sometimes drop `onend` after turn 1 — never leave UI stuck in "stopping".
+    stopTimer = setTimeout(() => {
+      if (mySessionId === sessionId && state === "stopping") {
+        finalizeTurn(mySessionId, { force: true });
+      }
+    }, 900);
+
     try {
       recognition.stop();
     } catch {
-      const mergedText = mergeTranscript(baseText, (lastCombined || finalBuffer).trim());
-      recognition = null;
-      emitState("idle");
-      onPaused?.(mergedText, Boolean(lastCombined || finalBuffer));
+      finalizeTurn(mySessionId, { force: true });
     }
   }
 
   /** Immediately abort active recording and discard any in-progress turn transcript. */
   function cancel() {
+    clearTimers();
     cancelled = true;
     pendingError = null;
     finalBuffer = "";
     lastCombined = "";
     baseText = "";
     sessionId += 1;
+
     if (recognition) {
       const rec = recognition;
       recognition = null;
-      try {
-        rec.abort();
-      } catch {
-        // Ignore if already idle.
-      }
+      detachAndDispose(rec, true);
     }
+    cancelled = false;
     if (state !== "idle") {
       emitState("idle");
     }
@@ -637,8 +754,9 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     if (state === "starting" || state === "listening") {
       stop();
     } else if (state === "stopping") {
-      // Wait for browser onend transition rather than colliding on mobile.
-      return;
+      // Force-reset a sluggish stopping state so a follow-up tap always recovers cleanly.
+      finalizeTurn(sessionId, { force: true });
+      start(existingText);
     } else {
       start(existingText);
     }
@@ -651,6 +769,7 @@ export function createSpeechRecognizer({ onInterim, onPaused, onFinal, onError, 
     start,
     stop,
     cancel,
+    reset: cancel,
     toggle,
   };
 }

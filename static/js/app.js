@@ -17,8 +17,8 @@ import {
   sendContactMessage,
   setStoredApiKey,
   setStoredModel,
-} from "./api.js?v=20261235";
-import { createCaptureController } from "./capture.js?v=20261235";
+} from "./api.js?v=20261236";
+import { createCaptureController } from "./capture.js?v=20261236";
 import {
   deleteCurrentUserAccount,
   deleteHistoryItem,
@@ -36,7 +36,7 @@ import {
   signUpWithEmail,
   updateHistorySentences,
   waitForAuthReady,
-} from "./firebase_service.js?v=20261235";
+} from "./firebase_service.js?v=20261236";
 import {
   createSpeechRecognizer,
   isAiSpeaking,
@@ -46,8 +46,8 @@ import {
   speakTaiwanMandarin,
   stopSpeaking,
   unlockAudioPlayback,
-} from "./speech.js?v=20261235";
-import { createDisplayController } from "./toggles.js?v=20261235";
+} from "./speech.js?v=20261236";
+import { createDisplayController } from "./toggles.js?v=20261236";
 
 const VOICE_PREVIEW_TEXT = "哈囉！你好，我是你的台灣華語練習夥伴，今天想聊什麼呢？";
 const FAREWELL_MESSAGE = {
@@ -176,6 +176,8 @@ function updateMicButtonUI(recState) {
   const micLabel = document.getElementById("micBtnLabel");
   if (!micBtn) return;
 
+  // Keep the mic button clickable across turns so users can always recover or interrupt.
+  micBtn.disabled = false;
   const isActive = recState === "starting" || recState === "listening";
   const isStopping = recState === "stopping";
   micBtn.classList.toggle("recording", isActive);
@@ -832,10 +834,12 @@ async function handleSendChat(overrideText = null) {
   // the AI reply audio starts immediately without autoplay stalling.
   unlockAudioPlayback();
 
-  // If the user taps Send while the mic is still listening, cancel the turn without discarding their text.
-  if (recognizer.isListening()) {
+  // If the user taps Send while the mic is active or still shutting down, cleanly reset
+  // recognition without discarding their captured text so the next turn starts fresh.
+  if (recognizer.getState() !== "idle") {
     recognizer.cancel();
   }
+  updateMicButtonUI("idle");
   setTranscriptBar({ visible: false });
 
   input.value = "";
@@ -933,6 +937,7 @@ async function handleSendChat(overrideText = null) {
     state.isSending = false;
     sendBtn.disabled = false;
     sendBtn.textContent = "Send";
+    updateMicButtonUI(recognizer.getState());
   }
 }
 
@@ -2181,11 +2186,16 @@ function bindGlobalEvents() {
   });
 
   document.getElementById("micBtn").addEventListener("click", () => {
-    unlockAudioPlayback();
+    // Avoid priming HTMLAudio right as the mic starts on mobile so the audio session
+    // doesn't contend with SpeechRecognition; unlock on Send or when stopping instead.
+    if (recognizer.isListening()) {
+      unlockAudioPlayback();
+    }
     recognizer.toggle(document.getElementById("chatInput")?.value || "");
   });
   document.getElementById("clearTranscriptBtn")?.addEventListener("click", () => {
-    if (recognizer.isListening()) recognizer.cancel();
+    if (recognizer.getState() !== "idle") recognizer.cancel();
+    updateMicButtonUI("idle");
     const input = document.getElementById("chatInput");
     if (input) input.value = "";
     setTranscriptBar({ visible: false });
@@ -2270,8 +2280,9 @@ async function init() {
   capture.bindEvents();
   bindGlobalEvents();
 
-  // Ensure Preview Voice and End/Farewell states reset cleanly whenever stopSpeaking() runs.
+  // Ensure Preview Voice, End/Farewell, and mic button state stay in sync whenever stopSpeaking() runs.
   onSpeechStop(() => {
+    updateMicButtonUI(recognizer.getState());
     if (previewActive) {
       resetPreviewVoiceUI("2 warm female & 2 natural male voices with automatic Taiwan neural fallback.");
     }
